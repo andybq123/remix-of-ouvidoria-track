@@ -38,6 +38,15 @@ import {
   type TipoProtocolo, type CategoriaProtocolo,
 } from "@/lib/prazo";
 
+// Data/hora da trava de triagem: o RPC pode devolver em=null (trava sem
+// horário registrado). new Date(null) seria 31/12/1969, 21:00:00 — nunca
+// exibir a época Unix como se fosse a data real da reserva.
+function formatarDataHoraLock(em: string | null | undefined): string {
+  if (!em) return "sem horário registrado";
+  const d = new Date(em);
+  return Number.isNaN(d.getTime()) ? "sem horário registrado" : d.toLocaleString("pt-BR");
+}
+
 export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenChange }: {
   protocolo: any | null;
   open: boolean;
@@ -419,10 +428,10 @@ export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenCh
       invalidateProtocoloCaches(qc);
       onOpenChange(false);
     } else if (r?.motivo === "concluida") {
-      toast.error(`Já triada por ${r.por} em ${new Date(r.em).toLocaleString("pt-BR")}.`);
+      toast.error(`Já triada por ${r.por} em ${formatarDataHoraLock(r.em)}.`);
       setLockState({ kind: "concluida", por: r.por, em: r.em });
     } else if (r?.motivo === "reservada") {
-      toast.error(`Reservada por ${r.por} desde ${new Date(r.em).toLocaleString("pt-BR")}.`);
+      toast.error(`Reservada por ${r.por} desde ${formatarDataHoraLock(r.em)}.`);
       setLockState({ kind: "reservada", por: r.por, em: r.em });
     } else {
       toast.error("Não foi possível concluir a triagem.");
@@ -501,13 +510,13 @@ export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenCh
           <div className="rounded-md border border-blue-500/40 bg-blue-500/10 px-3 py-2 text-sm text-blue-900 dark:text-blue-200 flex items-center gap-2">
             <Lock className="h-4 w-4" />
             Esta tarefa está em triagem por <strong>{lockState.por}</strong>
-            {" "}desde {new Date(lockState.em).toLocaleString("pt-BR")}. Você pode visualizar, mas não salvar enquanto a reserva estiver ativa (10 min).
+            {" "}desde {formatarDataHoraLock(lockState.em)}. Você pode visualizar, mas não salvar enquanto a reserva estiver ativa (10 min).
           </div>
         )}
         {lockState.kind === "concluida" && (
           <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-900 dark:text-emerald-200 flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4" />
-            Esta tarefa já foi triada por <strong>{lockState.por}</strong> em {new Date(lockState.em).toLocaleString("pt-BR")}.
+            Esta tarefa já foi triada por <strong>{lockState.por}</strong> em {formatarDataHoraLock(lockState.em)}.
           </div>
         )}
         {/* Triada pelo Ouvidorzinho: o selo fica no registro, não na reserva — depois de triada a reserva não é mais pedida e o lockState fica idle. A coluna triagem_origem vem da migração 0037. */}
