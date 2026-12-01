@@ -21,6 +21,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -346,6 +347,10 @@ function BiPage() {
 
   // --- Obras por bairro (mapa + destaques) ---
   const obrasBairros = stats.obras_por_bairro;
+  // Bairros identificados mas sem coordenada: não aparecem no mapa.
+  const obrasSemCoordenada = obrasBairros
+    .filter((b) => b.lat == null || b.lng == null)
+    .reduce((s, b) => s + b.total, 0);
   const topObrasTotal = obrasBairros[0];
   const topObrasAtrasadas =
     [...obrasBairros].sort((a, b) => b.atrasadas - a.atrasadas)[0] ?? null;
@@ -484,6 +489,8 @@ function BiPage() {
                   mais ouvidorias atrasadas.
                   {stats.obras_sem_bairro > 0 &&
                     ` ${stats.obras_sem_bairro} manifestações de Obras sem bairro identificado.`}
+                  {obrasSemCoordenada > 0 &&
+                    ` ${obrasSemCoordenada} manifestações em bairros identificados sem localização no mapa.`}
                 </p>
               </>
             )}
@@ -521,10 +528,11 @@ function BiPage() {
             <Panel title="Resumo do período" icon={<Activity className="h-4 w-4" />}>
               <div className="grid grid-cols-2 gap-2">
                 <Gauge
-                  label="Recebidas"
-                  value={stats.totais.total}
+                  label="Concluídas"
+                  value={stats.totais.concluidas}
                   max={Math.max(stats.totais.total, 1)}
-                  color="var(--chart-1)"
+                  color="var(--brusque-green)"
+                  sub={`${taxaConclusao}% do total`}
                 />
                 <Gauge
                   label="Atrasadas"
@@ -550,7 +558,7 @@ function BiPage() {
               <>
                 <BiMap points={saudePoints} />
                 <p className="pt-2 text-[11px] text-muted-foreground">
-                  Círculos proporcionais ao volume de manifestações de cada unidade.
+                  Círculos proporcionais ao volume de manifestações de cada local.
                   {stats.saude_sem_ponto > 0 &&
                     ` ${stats.saude_sem_ponto} manifestações da Saúde sem unidade vinculada.`}
                 </p>
@@ -559,7 +567,7 @@ function BiPage() {
           </Panel>
 
           <Panel
-            title="Unidades de saúde — ranking"
+            title="Locais de saúde — ranking"
             icon={<BarChart3 className="h-4 w-4" />}
           >
             {stats.saude_locais.length === 0 ? (
@@ -597,7 +605,9 @@ function BiPage() {
                     fill="var(--chart-2)"
                     radius={[0, 4, 4, 0]}
                     barSize={16}
-                  />
+                  >
+                    <LabelList dataKey="total" position="right" fill="var(--muted-foreground)" fontSize={11} />
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -646,7 +656,9 @@ function BiPage() {
                     stroke="var(--chart-1)"
                     strokeWidth={2}
                     fill="url(#biTotal)"
-                  />
+                  >
+                    <LabelList dataKey="total" position="top" fill="var(--muted-foreground)" fontSize={11} />
+                  </Area>
                   <Area
                     type="monotone"
                     dataKey="concluidas"
@@ -696,7 +708,9 @@ function BiPage() {
                         tickLine={false}
                       />
                       <Tooltip {...tooltipProps} />
-                      <Bar dataKey="total" name="Manifestações" fill="var(--chart-3)" radius={[0, 4, 4, 0]} barSize={14} />
+                      <Bar dataKey="total" name="Manifestações" fill="var(--chart-3)" radius={[0, 4, 4, 0]} barSize={14}>
+                        <LabelList dataKey="total" position="right" fill="var(--muted-foreground)" fontSize={11} />
+                      </Bar>
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

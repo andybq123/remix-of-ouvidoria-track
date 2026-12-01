@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import "mapbox-gl/dist/mapbox-gl.css";
 import { MAPBOX_TOKEN } from "@/lib/mapbox";
+import { enquadramentoMapa } from "@/lib/bi-mapa-enquadramento";
 
 export type BiMapPoint = {
   id: string;
@@ -49,6 +50,22 @@ export function BiMap({
       });
       map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "top-right");
 
+      // Enquadra só depois do estilo carregar: antes disso o canvas pode
+      // ainda não ter dimensões e o fitBounds abre o mapa afastado.
+      // Com nenhum ou um só ponto válido não há o que enquadrar.
+      map.on("load", () => {
+        if (cancelled || !map) return;
+        map.resize();
+        const enq = enquadramentoMapa(points);
+        if (enq.modo === "ponto") {
+          map.jumpTo({ center: [enq.lng, enq.lat], zoom: 13 });
+        } else if (enq.modo === "limites") {
+          const bounds = new mapboxgl.LngLatBounds();
+          enq.pontos.forEach((p) => bounds.extend([p.lng, p.lat]));
+          map.fitBounds(bounds, { padding: 60, maxZoom: 13 });
+        }
+      });
+
       const valid = points.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
       const max = Math.max(1, ...valid.map((p) => p.total));
       for (const p of valid) {
@@ -80,11 +97,6 @@ export function BiMap({
         markers.push(
           new mapboxgl.Marker({ element: el }).setLngLat([p.lng, p.lat]).setPopup(popup).addTo(map),
         );
-      }
-      if (valid.length > 0) {
-        const bounds = new mapboxgl.LngLatBounds();
-        valid.forEach((p) => bounds.extend([p.lng, p.lat]));
-        map.fitBounds(bounds, { padding: 60, maxZoom: 13 });
       }
     })();
 
