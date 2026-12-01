@@ -21,6 +21,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -30,52 +31,27 @@ import {
 } from "recharts";
 
 import { BiMap, type BiMapPoint } from "@/components/bi-map";
+import { BiVersaoCgu } from "@/components/bi-versao-cgu";
+import { BiVersaoMte } from "@/components/bi-versao-mte";
 import { ChartTooltipCard } from "@/components/chart-tooltip";
 import { secretariasComManifestacoes } from "@/lib/bi-visualization";
+import {
+  rotuloMes,
+  TIPO_LABEL,
+  ultimosMeses,
+  type BiStats,
+} from "@/lib/bi-tipos";
 import { supabase } from "@/integrations/supabase/client";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-type BiStats = {
-  gerado_em: string;
-  mes_selecionado: string | null;
-  totais: {
-    total: number;
-    abertas: number;
-    em_andamento: number;
-    concluidas: number;
-    atrasadas: number;
-  };
-  por_status: { status: string; total: number }[];
-  por_tipo: { tipo: string; total: number }[];
-  por_secretaria: {
-    nome: string;
-    sigla: string | null;
-    total: number;
-    concluidas: number;
-    reclamacoes: number;
-  }[];
-  por_mes: { mes: string; total: number; concluidas: number }[];
-  por_local: { nome: string; total: number }[];
-  por_bairro: { nome: string; total: number }[];
-  sem_bairro: number;
-  por_mes_bairro: { mes: string; bairro: string; total: number }[];
-  obras_por_bairro: {
-    bairro: string;
-    total: number;
-    atrasadas: number;
-    lat: number | null;
-    lng: number | null;
-  }[];
-  obras_sem_bairro: number;
-  saude_locais: {
-    nome: string;
-    total: number;
-    atrasadas: number;
-    lat: number;
-    lng: number;
-  }[];
-  saude_sem_ponto: number;
-};
+/** Versão do painel: v1 é o layout atual, v2 o modelo MTE e v3 o modelo CGU. */
+type BiVersao = "v1" | "v2" | "v3";
+
+function lerVersaoDaUrl(): BiVersao {
+  if (typeof window === "undefined") return "v1";
+  const v = new URLSearchParams(window.location.search).get("v");
+  return v === "v2" || v === "v3" ? v : "v1";
+}
 
 const biStatsOptions = (mes: string | null) =>
   queryOptions({
@@ -114,19 +90,6 @@ export const Route = createFileRoute("/bi")({
   loader: ({ context }) => context.queryClient.ensureQueryData(biStatsOptions(null)),
   component: BiPage,
 });
-
-const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
-
-function rotuloMes(mes: string) {
-  const [ano, m] = mes.split("-");
-  return `${MESES[Number(m) - 1]}/${ano.slice(2)}`;
-}
-
-const TIPO_LABEL: Record<string, string> = {
-  ouvidoria: "Ouvidoria",
-  lai: "LAI",
-  esic: "e-SIC",
-};
 
 function Panel({
   title,
@@ -313,17 +276,17 @@ function BiPage() {
   const [mes, setMes] = useState<string | null>(null);
   const { data: stats } = useSuspenseQuery(biStatsOptions(mes));
   const [atualizando, setAtualizando] = useState(false);
+  const [versao, setVersaoState] = useState<BiVersao>(lerVersaoDaUrl);
 
-  const mesesOpcoes = useMemo(() => {
-    const out: string[] = [];
-    const d = new Date();
-    d.setDate(1);
-    for (let i = 0; i < 12; i++) {
-      out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
-      d.setMonth(d.getMonth() - 1);
-    }
-    return out;
-  }, []);
+  function trocarVersao(v: BiVersao) {
+    setVersaoState(v);
+    const url = new URL(window.location.href);
+    if (v === "v1") url.searchParams.delete("v");
+    else url.searchParams.set("v", v);
+    window.history.replaceState(null, "", url);
+  }
+
+  const mesesOpcoes = useMemo(() => ultimosMeses(), []);
 
   const taxaConclusao =
     stats.totais.total > 0
@@ -346,6 +309,10 @@ function BiPage() {
 
   // --- Obras por bairro (mapa + destaques) ---
   const obrasBairros = stats.obras_por_bairro;
+  // Bairros identificados mas sem coordenada: não aparecem no mapa.
+  const obrasSemCoordenada = obrasBairros
+    .filter((b) => b.lat == null || b.lng == null)
+    .reduce((s, b) => s + b.total, 0);
   const topObrasTotal = obrasBairros[0];
   const topObrasAtrasadas =
     [...obrasBairros].sort((a, b) => b.atrasadas - a.atrasadas)[0] ?? null;
@@ -389,8 +356,36 @@ function BiPage() {
   }
 
   return (
-    <div className="dark min-h-screen bg-background text-foreground">
-      <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6">
+    <div className="min-h-screen bg-background text-foreground">
+      <div className="mx-auto max-w-[1400px] px-4 pt-3">
+        <div className="flex justify-end">
+          <div
+            className="flex items-center gap-0.5 rounded-md border border-border bg-card/60 px-1 py-0.5 text-[11px]"
+            role="group"
+            aria-label="Versão do painel"
+          >
+            <span className="px-1.5 text-muted-foreground">Versão</span>
+            {(["v1", "v2", "v3"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => trocarVersao(v)}
+                aria-pressed={versao === v}
+                className={`rounded px-2 py-0.5 font-semibold ${
+                  versao === v
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-accent"
+                }`}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {versao === "v1" ? (
+        <div className="dark min-h-screen bg-background text-foreground">
+          <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-6">
         <header className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card/80 px-4 py-3 shadow-lg shadow-black/20">
           <img
             src="/brasao-brusque.png"
@@ -484,6 +479,8 @@ function BiPage() {
                   mais ouvidorias atrasadas.
                   {stats.obras_sem_bairro > 0 &&
                     ` ${stats.obras_sem_bairro} manifestações de Obras sem bairro identificado.`}
+                  {obrasSemCoordenada > 0 &&
+                    ` ${obrasSemCoordenada} manifestações em bairros identificados sem localização no mapa.`}
                 </p>
               </>
             )}
@@ -521,10 +518,11 @@ function BiPage() {
             <Panel title="Resumo do período" icon={<Activity className="h-4 w-4" />}>
               <div className="grid grid-cols-2 gap-2">
                 <Gauge
-                  label="Recebidas"
-                  value={stats.totais.total}
+                  label="Concluídas"
+                  value={stats.totais.concluidas}
                   max={Math.max(stats.totais.total, 1)}
-                  color="var(--chart-1)"
+                  color="var(--brusque-green)"
+                  sub={`${taxaConclusao}% do total`}
                 />
                 <Gauge
                   label="Atrasadas"
@@ -550,7 +548,7 @@ function BiPage() {
               <>
                 <BiMap points={saudePoints} />
                 <p className="pt-2 text-[11px] text-muted-foreground">
-                  Círculos proporcionais ao volume de manifestações de cada unidade.
+                  Círculos proporcionais ao volume de manifestações de cada local.
                   {stats.saude_sem_ponto > 0 &&
                     ` ${stats.saude_sem_ponto} manifestações da Saúde sem unidade vinculada.`}
                 </p>
@@ -559,7 +557,7 @@ function BiPage() {
           </Panel>
 
           <Panel
-            title="Unidades de saúde — ranking"
+            title="Locais de saúde — ranking"
             icon={<BarChart3 className="h-4 w-4" />}
           >
             {stats.saude_locais.length === 0 ? (
@@ -597,7 +595,9 @@ function BiPage() {
                     fill="var(--chart-2)"
                     radius={[0, 4, 4, 0]}
                     barSize={16}
-                  />
+                  >
+                    <LabelList dataKey="total" position="right" fill="var(--muted-foreground)" fontSize={11} />
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -646,7 +646,9 @@ function BiPage() {
                     stroke="var(--chart-1)"
                     strokeWidth={2}
                     fill="url(#biTotal)"
-                  />
+                  >
+                    <LabelList dataKey="total" position="top" fill="var(--muted-foreground)" fontSize={11} />
+                  </Area>
                   <Area
                     type="monotone"
                     dataKey="concluidas"
@@ -696,7 +698,9 @@ function BiPage() {
                         tickLine={false}
                       />
                       <Tooltip {...tooltipProps} />
-                      <Bar dataKey="total" name="Manifestações" fill="var(--chart-3)" radius={[0, 4, 4, 0]} barSize={14} />
+                      <Bar dataKey="total" name="Manifestações" fill="var(--chart-3)" radius={[0, 4, 4, 0]} barSize={14}>
+                        <LabelList dataKey="total" position="right" fill="var(--muted-foreground)" fontSize={11} />
+                      </Bar>
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -753,7 +757,13 @@ function BiPage() {
           </span>
           <span>OuviDesk · Prefeitura de Brusque</span>
         </footer>
-      </div>
+          </div>
+        </div>
+      ) : versao === "v2" ? (
+        <BiVersaoMte stats={stats} mes={mes} mesesOpcoes={mesesOpcoes} onMesChange={setMes} />
+      ) : (
+        <BiVersaoCgu stats={stats} mes={mes} mesesOpcoes={mesesOpcoes} onMesChange={setMes} />
+      )}
     </div>
   );
 }
