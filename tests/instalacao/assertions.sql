@@ -87,3 +87,11 @@ UPDATE public.licenca_estado SET bloqueado = false, motivo = NULL WHERE id = 1;
 SET ROLE service_role;
 UPDATE public.secretarias SET nome = nome;
 RESET ROLE;
+
+-- BI: bairro do formato de endereço do 1Doc ("Rua - Bairro, Brusque - SC, CEP, Brasil").
+INSERT INTO public.protocolos (numero, tipo, assunto, status, secretaria_id, data_abertura, endereco, latitude, longitude)
+  VALUES ('9.998/2026', 'ouvidoria', 'Teste bairro 1Doc', 'em_andamento', '00000000-0000-0000-0000-0000000000c3', current_date, 'R. Teste, 123 - Bairro Teste, Brusque - SC, 88350-000, Brasil', -27.10, -48.90);
+DO $$
+BEGIN
+  ASSERT (SELECT count(*) FROM jsonb_to_recordset(public.bi_estatisticas(null)->'por_bairro') AS x(nome text, total int) WHERE nome = 'Bairro Teste') = 1, 'bairro do formato 1Doc não extraído';
+END $$;
