@@ -40,7 +40,8 @@ COMMENT ON SCHEMA public IS 'standard public schema';
 
 CREATE TYPE public.app_role AS ENUM (
     'admin',
-    'user'
+    'user',
+    'superadmin'
 );
 
 
@@ -289,7 +290,7 @@ CREATE FUNCTION public.has_role(_user_id uuid, _role public.app_role) RETURNS bo
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'public'
     AS $$
-  SELECT EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = _user_id AND role = _role)
+  SELECT EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = _user_id AND (role = _role OR (_role = 'admin' AND role = 'superadmin')))
 $$;
 
 

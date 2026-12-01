@@ -1,7 +1,9 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronRight, Settings } from "lucide-react";
-import { CONFIG_GRUPOS } from "@/lib/config-items";
+import { CONFIG_GRUPOS, CONFIG_ITENS_ADMIN } from "@/lib/config-items";
 import { useOuvidorzinhoHabilitado } from "@/hooks/use-ouvidorzinho-habilitado";
+import { useIsAdmin } from "@/hooks/use-is-admin";
+import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
 
 export const Route = createFileRoute("/_authenticated/configuracoes/")({
   head: () => ({
@@ -20,9 +22,17 @@ export const Route = createFileRoute("/_authenticated/configuracoes/")({
 function ConfiguracoesPage() {
   // Ouvidorzinho desabilitado para o usuário: o cartão some do hub.
   const ouvidorzinhoHabilitado = useOuvidorzinhoHabilitado();
+  // Admin sem acesso total vê só os itens liberados no hub; quem tem
+  // acesso total e quem não é admin continuam como antes.
+  const isAdmin = useIsAdmin();
+  const isSuperAdmin = useIsSuperAdmin();
   const grupos = CONFIG_GRUPOS.map((g) => ({
     ...g,
-    itens: g.itens.filter((i) => ouvidorzinhoHabilitado || i.to !== "/muse"),
+    itens: g.itens.filter(
+      (i) =>
+        (ouvidorzinhoHabilitado || i.to !== "/muse") &&
+        (!isAdmin || isSuperAdmin || CONFIG_ITENS_ADMIN.includes(i.to)),
+    ),
   })).filter((g) => g.itens.length > 0);
   return (
     <div className="mx-auto max-w-6xl space-y-8">

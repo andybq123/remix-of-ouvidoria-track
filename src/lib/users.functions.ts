@@ -116,7 +116,9 @@ export const criarUsuario = createServerFn({ method: "POST" })
       }
       if (authUserId) {
         // Remove papéis antigos (ex.: admin) para não sobrar acesso indevido.
-        await supabaseAdmin.from("user_roles").delete().eq("user_id", authUserId).neq("role", data.role);
+        // O papel de acesso total nunca é alterado pela tela de usuários,
+        // então fica fora da remoção.
+        await supabaseAdmin.from("user_roles").delete().eq("user_id", authUserId).neq("role", data.role).neq("role", "superadmin");
         await supabaseAdmin.from("user_roles")
           .upsert({ user_id: authUserId, role: data.role }, { onConflict: "user_id,role" });
       }
@@ -147,8 +149,15 @@ export const atualizarUsuario = createServerFn({ method: "POST" })
     const { data: list } = await supabaseAdmin.auth.admin.listUsers({ perPage: 200 });
     const u = (list?.users ?? []).find(x => x.email?.toLowerCase() === allowed.email.toLowerCase());
     if (u) {
+      // O papel de acesso total nunca é alterado pela tela de usuários
+      // (nem oferecido nela): preserva quando o usuário já o tem.
+      const { data: papeis } = await supabaseAdmin.from("user_roles").select("role").eq("user_id", u.id);
+      const tinhaAcessoTotal = (papeis ?? []).some((p: any) => p.role === "superadmin");
       await supabaseAdmin.from("user_roles").delete().eq("user_id", u.id);
       await supabaseAdmin.from("user_roles").insert({ user_id: u.id, role: data.role });
+      if (tinhaAcessoTotal) {
+        await supabaseAdmin.from("user_roles").upsert({ user_id: u.id, role: "superadmin" }, { onConflict: "user_id,role" });
+      }
       if (data.novaSenha) {
         if (!senhaForte(data.novaSenha)) throw new Error(MENSAGEM_SENHA_FRACA);
         await supabaseAdmin.auth.admin.updateUserById(u.id, { password: data.novaSenha });

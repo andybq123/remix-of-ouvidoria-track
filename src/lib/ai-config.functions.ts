@@ -5,9 +5,9 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 type Prov = "grok" | "gemini";
 const KNOWN: Prov[] = ["grok", "gemini"];
 
-async function assertAdmin(context: any) {
-  const { data: isAdmin } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "admin" });
-  if (!isAdmin) throw new Error("Acesso negado");
+async function assertAcessoTotal(context: any) {
+  const { data: isSuper } = await context.supabase.rpc("has_role", { _user_id: context.userId, _role: "superadmin" });
+  if (!isSuper) throw new Error("Acesso negado");
 }
 
 async function invalidate() {
@@ -20,7 +20,7 @@ async function invalidate() {
 export const getAiConfig = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await assertAdmin(context);
+    await assertAcessoTotal(context);
     // Sem a coluna muse_api_token (banco ainda sem a migração 0035/036),
     // a seleção com ela falha — tenta de novo sem ela em vez de quebrar
     // a página inteira de IA.
@@ -97,7 +97,7 @@ export const saveAiProvider = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => ProviderInput.parse(d))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    await assertAcessoTotal(context);
     let reply: string | null = null;
     if (data.validate && data.apiKey && !data.clearKey) {
       const { aiTestProvider } = await import("./ai-chat.server");
@@ -140,7 +140,7 @@ export const saveMuseToken = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => museTokenInputSchema.parse(d))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    await assertAcessoTotal(context);
     if (!data.clearKey && !data.apiKey) {
       throw new Error("Informe o token da API Muse ou use Remover para apagá-lo");
     }
@@ -168,7 +168,7 @@ export const saveAiPriority = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ priority: z.array(z.enum(["grok", "gemini"])).min(1).max(2) }).parse(d))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    await assertAcessoTotal(context);
     const priority = data.priority.filter((p, i, a) => a.indexOf(p) === i);
     const { error } = await context.supabase
       .from("ai_config")
@@ -183,7 +183,7 @@ export const testAiProvider = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: unknown) => z.object({ provider: z.enum(["grok", "gemini"]) }).parse(d))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    await assertAcessoTotal(context);
     const { aiTestProvider } = await import("./ai-chat.server");
     const r = await aiTestProvider(data.provider);
     return { ok: true, model: r.model, reply: r.content.slice(0, 120) };

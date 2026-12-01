@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { beforeLoadSomenteAcessoTotal } from "@/lib/acesso-total";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/vps-stats";
 
 export const Route = createFileRoute("/_authenticated/configuracoes/vps")({
+  beforeLoad: beforeLoadSomenteAcessoTotal,
   head: () => ({
     meta: [
       { title: "Estatísticas da VPS — OuviDesk" },

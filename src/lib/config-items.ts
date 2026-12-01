@@ -35,3 +35,18 @@ export const CONFIG_GRUPOS: ConfigGrupo[] = [
 
 export const CONFIG_ITEMS: ConfigItem[] = CONFIG_GRUPOS.flatMap((g) => g.itens);
 
+/**
+ * Itens do hub de Configuração visíveis para um admin sem acesso total.
+ * Quem tem acesso total vê todos os itens; os demais itens do hub ficam
+ * fora do menu (e as páginas deles recusam a abertura, ver
+ * beforeLoadSomenteAcessoTotal).
+ */
+export const CONFIG_ITENS_ADMIN: readonly string[] = [
+  "/users",
+  "/atualizacao",
+  "/backup",
+  "/sem-link-1doc",
+  "/registro",
+  "/muse",
+];
+
