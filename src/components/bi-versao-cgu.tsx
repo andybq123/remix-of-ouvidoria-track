@@ -16,6 +16,7 @@ import {
   YAxis,
 } from "recharts";
 
+import { BiMap, type BiMapPoint } from "@/components/bi-map";
 import { ChartTooltipCard } from "@/components/chart-tooltip";
 import { secretariasComManifestacoes } from "@/lib/bi-visualization";
 import { pct, rotuloMes, type BiStats } from "@/lib/bi-tipos";
@@ -84,6 +85,29 @@ export function BiVersaoCgu({ stats, mes, mesesOpcoes, onMesChange }: Props) {
   const serie = stats.por_mes.map((m) => ({ ...m, rotulo: rotuloMes(m.mes) }));
   const taxaConclusao = Math.round(pct(stats.totais.concluidas, stats.totais.total));
   const taxaAtrasadas = pct(stats.totais.atrasadas, stats.totais.em_andamento);
+  const mesLabel = mes ? rotuloMes(mes) : "Todos os meses";
+
+  const obrasBairros = stats.obras_por_bairro;
+  const obrasSemCoordenada = obrasBairros
+    .filter((b) => b.lat == null || b.lng == null)
+    .reduce((s, b) => s + b.total, 0);
+  const topObrasAtrasadas =
+    [...obrasBairros].sort((a, b) => b.atrasadas - a.atrasadas)[0] ?? null;
+  const obrasPoints: BiMapPoint[] = obrasBairros
+    .filter((b) => b.lat != null && b.lng != null)
+    .map((b) => ({
+      id: b.bairro,
+      nome: b.bairro,
+      lat: b.lat as number,
+      lng: b.lng as number,
+      total: b.total,
+      cor:
+        topObrasAtrasadas && b.bairro === topObrasAtrasadas.bairro && b.atrasadas > 0
+          ? "#dc2626"
+          : "#1d4e89",
+      extra: b.atrasadas > 0 ? `${b.atrasadas} atrasadas` : undefined,
+      destaque: topObrasAtrasadas?.bairro === b.bairro && b.atrasadas > 0,
+    }));
 
   const perfil =
     abaPerfil === "tipo"
@@ -390,6 +414,33 @@ export function BiVersaoCgu({ stats, mes, mesesOpcoes, onMesChange }: Props) {
             </ResponsiveContainer>
           </Secao>
         </div>
+
+        <Secao titulo="Por bairro — manifestações de Obras">
+          {obrasPoints.length === 0 ? (
+            <div className="flex min-h-[300px] flex-col items-center justify-center gap-1 px-4 py-10 text-center">
+              <p className="text-sm font-semibold text-slate-700">
+                Sem manifestações de Obras com bairro em {mesLabel}
+              </p>
+              <p className="text-xs text-slate-500">
+                {stats.obras_sem_bairro > 0
+                  ? `${stats.obras_sem_bairro} manifestações de Obras sem bairro identificado no período.`
+                  : "Nenhuma manifestação de Obras no período."}
+              </p>
+            </div>
+          ) : (
+            <>
+              <BiMap points={obrasPoints} rotulos />
+              <p className="pt-2 text-[11px] text-slate-500">
+                Círculos proporcionais ao volume; contorno vermelho marca o bairro com
+                mais ouvidorias atrasadas.
+                {stats.obras_sem_bairro > 0 &&
+                  ` ${stats.obras_sem_bairro} manifestações de Obras sem bairro identificado.`}
+                {obrasSemCoordenada > 0 &&
+                  ` ${obrasSemCoordenada} manifestações em bairros identificados sem localização no mapa.`}
+              </p>
+            </>
+          )}
+        </Secao>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Secao titulo="Resolutividade (a demanda foi resolvida?)">
