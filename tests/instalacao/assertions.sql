@@ -14,6 +14,23 @@ BEGIN
   ASSERT NOT public.has_role('00000000-0000-0000-0000-0000000000b2', 'admin'), 'leitor virou admin';
 END $$;
 
+-- Papel de acesso total implica admin: quem tem só ele passa em
+-- has_role(uid, 'admin') sem ter a linha 'admin' em user_roles.
+INSERT INTO public.allowed_emails (email, nome, role) VALUES
+  ('super@teste.invalid', 'Super', 'admin');
+INSERT INTO auth.users (id, email) VALUES
+  ('00000000-0000-0000-0000-0000000000e5', 'super@teste.invalid');
+INSERT INTO public.user_roles (user_id, role) VALUES
+  ('00000000-0000-0000-0000-0000000000e5', 'superadmin');
+DELETE FROM public.user_roles
+  WHERE user_id = '00000000-0000-0000-0000-0000000000e5' AND role = 'admin';
+DO $$
+BEGIN
+  ASSERT public.has_role('00000000-0000-0000-0000-0000000000e5', 'superadmin'), 'super sem papel de acesso total';
+  ASSERT public.has_role('00000000-0000-0000-0000-0000000000e5', 'admin'), 'acesso total não implica admin';
+  ASSERT NOT public.has_role('00000000-0000-0000-0000-0000000000a1', 'superadmin'), 'admin virou acesso total';
+END $$;
+
 -- E-mail não autorizado não entra.
 DO $$
 BEGIN

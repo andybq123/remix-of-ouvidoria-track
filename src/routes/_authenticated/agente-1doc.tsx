@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { beforeLoadSomenteAcessoTotal } from "@/lib/acesso-total";
 import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +17,7 @@ import { OnedocBatchHistory } from "@/components/onedoc-batch-history";
 import { MuseStatusCard } from "@/components/muse-status-card";
 
 export const Route = createFileRoute("/_authenticated/agente-1doc")({
+  beforeLoad: beforeLoadSomenteAcessoTotal,
   head: () => ({
     meta: [
       { title: "Agente 1Doc — OuviDesk" },

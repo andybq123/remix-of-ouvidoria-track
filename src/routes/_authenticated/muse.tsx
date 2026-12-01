@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useIsAdmin } from "@/hooks/use-is-admin";
+import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
 import { supabase } from "@/integrations/supabase/client";
 import {
   MusePausarButton,
@@ -46,10 +47,30 @@ const STATUS: Record<string, string> = {
 
 function MusePage() {
   const isAdmin = useIsAdmin();
-  const { data, isLoading, error } = useMuseStatus(isAdmin);
+  const isSuperAdmin = useIsSuperAdmin();
+  const { data, isLoading, error } = useMuseStatus(isAdmin && isSuperAdmin);
 
   if (!isAdmin)
     return <p className="p-6 text-muted-foreground">Acesso restrito a administradores.</p>;
+
+  // Admin sem acesso total: só o botão de pergunta, sem status,
+  // conferências, pausa ou histórico.
+  if (!isSuperAdmin)
+    return (
+      <div className="space-y-6 max-w-4xl">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+            <Sparkles className="h-6 w-6" /> Ouvidorzinho
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Pergunte ao Ouvidorzinho sobre as ouvidorias, atrasadas e o andamento do sistema.
+          </p>
+        </div>
+        <Button size="sm" asChild>
+          <Link to="/muse-chat">Perguntar ao Ouvidorzinho</Link>
+        </Button>
+      </div>
+    );
 
   return (
     <div className="space-y-6 max-w-4xl">

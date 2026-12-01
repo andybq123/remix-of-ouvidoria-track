@@ -1,5 +1,6 @@
 import { AssuntosAlteradosPanel } from "@/components/assuntos-alterados-panel";
 import { createFileRoute } from "@tanstack/react-router";
+import { beforeLoadSomenteAcessoTotal } from "@/lib/acesso-total";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -37,6 +38,7 @@ import {
 import { MAX_PROTOCOL_MAP_IMPORT_LINES } from "@/lib/protocol-map-import.shared";
 
 export const Route = createFileRoute("/_authenticated/debug")({
+  beforeLoad: beforeLoadSomenteAcessoTotal,
   head: () => ({
     meta: [
       { title: "Debug — OuviDesk" },

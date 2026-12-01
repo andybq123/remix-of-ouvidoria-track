@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { beforeLoadSomenteAcessoTotal } from "@/lib/acesso-total";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -38,6 +39,7 @@ function formatDelta(ms: number): string {
 }
 
 export const Route = createFileRoute("/_authenticated/email-inbox")({
+  beforeLoad: beforeLoadSomenteAcessoTotal,
   head: () => ({ meta: [
     { title: "E-mails | OuviDesk" },
     { name: "description", content: "E-mails no sistema de gestão da Ouvidoria Municipal de Brusque." },

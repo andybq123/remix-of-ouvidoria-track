@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { beforeLoadSomenteAcessoTotal } from "@/lib/acesso-total";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, KeyRound, ShieldCheck, ShieldAlert, Clock, Server, Wifi, WifiOff, LoaderCircle } from "lucide-react";
 import { getLicencaEstado } from "@/lib/licenca.functions";
@@ -8,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { conexaoLicenca } from "@/lib/licenca-conexao";
 
 export const Route = createFileRoute("/_authenticated/licenca")({
+  beforeLoad: beforeLoadSomenteAcessoTotal,
   head: () => ({
     meta: [
       { title: "Licença · OuviDesk" },

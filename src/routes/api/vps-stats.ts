@@ -3,9 +3,9 @@ import { createFileRoute } from "@tanstack/react-router";
 /**
  * GET /api/vps-stats — estatísticas da VPS coletadas no host (1x/min).
  *
- * Rota interna (não pública): exige sessão de usuário administrador.
+ * Rota interna (não pública): exige sessão de usuário com acesso total.
  * O cliente envia o access token do Supabase em `Authorization: Bearer`,
- * validado aqui com o client admin; sem token ou sem papel admin, 401/403.
+ * validado aqui com o client admin; sem token ou sem acesso total, 401/403.
  * Sem CORS: a página chama a rota na mesma origem.
  * Quando o coletor ainda não escreveu o JSON, devolve 200 com
  * `disponivel: false` e a página mostra "coletando…".
@@ -25,12 +25,12 @@ export const Route = createFileRoute("/api/vps-stats")({
         if (error || !data.user) {
           return Response.json({ error: "Unauthorized" }, { status: 401 });
         }
-        const { data: isAdmin } = await supabaseAdmin.rpc("has_role", {
+        const { data: isSuper } = await supabaseAdmin.rpc("has_role", {
           _user_id: data.user.id,
-          _role: "admin",
+          _role: "superadmin",
         });
-        if (!isAdmin) {
-          return Response.json({ error: "Acesso restrito a administradores" }, { status: 403 });
+        if (!isSuper) {
+          return Response.json({ error: "Acesso restrito" }, { status: 403 });
         }
         const { lerEstatisticasVps } = await import("@/lib/vps-stats.server");
         const resposta = await lerEstatisticasVps();
