@@ -105,6 +105,33 @@ export function detectarPedidoEsic(texto: string): boolean {
     || /\bpedido de acesso a informacao\b/.test(normalizado);
 }
 
+/** Tipos de documento do 1Doc que NÃO são Ouvidoria nem e-SIC/LAI e por isso
+ * nunca geram protocolo no OuviDesk (regra do usuário, 2026-12-02:
+ * "memorando, circular... isso nao precisamos registrar").
+ * O assunto da notificação do 1Doc traz o tipo: "Memorando 23.814/2026 recebido". */
+export const TIPOS_DOCUMENTO_IGNORADOS = [
+  "memorando",
+  "circular",
+  "oficio",
+  "despacho",
+  "portaria",
+  "decreto",
+  "ata",
+] as const;
+
+/** Retorna o tipo do documento quando o assunto é a notificação de um
+ * documento que não é Ouvidoria nem e-SIC; null caso contrário. */
+export function detectarTipoDocumentoIgnorado(assunto: string): string | null {
+  const normalizado = (assunto || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const m = normalizado.match(/^\s*(?:(?:re|fwd|enc):\s*)?([a-z]+)\b/);
+  if (!m) return null;
+  const tipo = m[1];
+  return (TIPOS_DOCUMENTO_IGNORADOS as readonly string[]).includes(tipo) ? tipo : null;
+}
+
 export type ExtracaoProtocolo = {
   numero: string;
   assunto: string;

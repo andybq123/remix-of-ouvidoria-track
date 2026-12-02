@@ -201,3 +201,30 @@ describe("ingerirEmail: pedidos e-SIC", () => {
     expect(mock.tables.email_inbox_log[0].status).toBe("erro");
   });
 });
+
+describe("ingerirEmail: documentos que não são Ouvidoria nem e-SIC", () => {
+  it("não registra Memorando: marca o log como processado e não cria protocolo", async () => {
+    const res = await ingerirEmail({
+      ...entrada,
+      externalId: "mensagem-memorando",
+      assunto: "Memorando 23.814/2026 recebido",
+      corpo:
+        "Assunto: Currículos dos cargos comissionados\nDe: SAGE - DGA - RH - CT - Contratos de Trabalho\nPara: SETA - Secretaria de Transparência e Accountability",
+    });
+    expect(res.ok).toBe(true);
+    expect(res.protocoloId).toBeUndefined();
+    expect(mock.tables.protocolos).toHaveLength(0);
+    expect(mock.ai).not.toHaveBeenCalled();
+    expect(mock.tables.email_inbox_log[0]).toMatchObject({ status: "processado", protocolo_id: null });
+    expect(mock.tables.email_inbox_log[0].erro).toContain("ignorado: memorando");
+  });
+
+  it("não registra Circular nem Ofício", async () => {
+    for (const assunto of ["Circular 12/2026 recebida", "Ofício 45/2026 recebido"]) {
+      Object.values(mock.tables).forEach((rows) => rows.splice(0));
+      const res = await ingerirEmail({ ...entrada, externalId: `msg-${assunto}`, assunto, corpo: "Assunto: teste" });
+      expect(res.ok).toBe(true);
+      expect(mock.tables.protocolos).toHaveLength(0);
+    }
+  });
+});

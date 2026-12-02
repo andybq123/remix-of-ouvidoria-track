@@ -1,5 +1,5 @@
 import { urlValida1doc } from "./url-1doc";
-import { PROTOCOLO_EXTRACT_SYSTEM, normalizarExtracao, sanitizarTextoProtocolo } from "@/lib/protocolo-extract.shared";
+import { PROTOCOLO_EXTRACT_SYSTEM, normalizarExtracao, sanitizarTextoProtocolo, detectarTipoDocumentoIgnorado } from "@/lib/protocolo-extract.shared";
 import { gerarNumeroProtocolo } from "@/lib/prazo";
 import { extrairPedidoEsic, acaoNotificacaoEsic, formatarNumeroEsic } from "./esic";
 import { exigirIngestaoAtiva } from "./import-maintenance.server";
@@ -283,6 +283,24 @@ export async function ingerirEmail(input: IngestInput): Promise<{ ok: boolean; p
 
   try {
     if (textoCompleto.trim().length < 10) throw new Error("Conteúdo vazio");
+
+    // Memorando, Circular, Ofício e outros documentos do 1Doc não são
+    // Ouvidoria nem e-SIC: não geram protocolo (regra do usuário, 2026-12-02).
+    // O log fica "processado" com o motivo, para não ser reprocessado.
+    if (!emailEhEsic) {
+      const tipoIgnorado = detectarTipoDocumentoIgnorado(assunto);
+      if (tipoIgnorado) {
+        const motivo = `ignorado: ${tipoIgnorado} — só Ouvidoria e e-SIC são registrados`;
+        const { error: errSkip } = await supabaseAdmin.from("email_inbox_log").update({
+          status: "processado",
+          protocolo_id: null,
+          processado_em: new Date().toISOString(),
+          erro: motivo,
+        }).eq("id", logId!);
+        if (errSkip) throw errSkip;
+        return { ok: true, logId };
+      }
+    }
 
     // Atualização/baixa reconhecível pelo número no assunto: não gasta uma
     // chamada de IA para reclassificar um protocolo que já existe.
