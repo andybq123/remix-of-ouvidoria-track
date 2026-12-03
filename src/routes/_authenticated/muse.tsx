@@ -1,11 +1,14 @@
+import { useState } from "react";
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
-import { Sparkles } from "lucide-react";
+import { ChevronDown, ChevronRight, Sparkles } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useIsSuperAdmin } from "@/hooks/use-is-super-admin";
 import { supabase } from "@/integrations/supabase/client";
+import { ResultadosConferencia } from "@/components/onedoc-batch-history";
+import type { OnedocJob } from "@/lib/onedoc.functions";
 import {
   MusePausarButton,
   MuseStatusCard,
@@ -44,6 +47,73 @@ const STATUS: Record<string, string> = {
   concluido: "concluído",
   erro: "erro",
 };
+
+/** Uma conferência do Muse no histórico, com o relatório por ouvidoria expansível. */
+function JobMuse({ job }: { job: OnedocJob }) {
+  const [aberto, setAberto] = useState(false);
+  const r = resumoJob(job);
+  const resultados = Array.isArray(job.resultados) ? job.resultados : [];
+  return (
+    <div className="py-2">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => setAberto(!aberto)}
+          aria-expanded={aberto}
+          aria-label={`Relatório da conferência de ${new Date(job.created_at).toLocaleString("pt-BR")}`}
+        >
+          {aberto ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+        </Button>
+        <span className="w-36 text-muted-foreground">
+          {new Date(job.created_at).toLocaleString("pt-BR")}
+        </span>
+        <Badge variant="secondary">Muse</Badge>
+        <Badge
+          variant={
+            job.status === "erro"
+              ? "destructive"
+              : job.status === "concluido"
+                ? "default"
+                : "secondary"
+          }
+        >
+          {STATUS[job.status] ?? job.status}
+        </Badge>
+        <span>
+          {job.processados}/{job.total} conferidas · {r.encerradas} encerradas ·{" "}
+          {r.continuam} continuam atrasadas · {r.erros} erros
+        </span>
+        {job.mensagem && <span className="text-muted-foreground">— {job.mensagem}</span>}
+        <Link
+          to="/agente-1doc"
+          className="ml-auto text-primary underline underline-offset-2"
+        >
+          Ver no Agente 1Doc
+        </Link>
+      </div>
+      {aberto && (
+        <div className="mt-3 space-y-3">
+          {job.finalizado_em && (
+            <p className="text-xs text-muted-foreground">
+              Finalizado em {new Date(job.finalizado_em).toLocaleString("pt-BR")}
+            </p>
+          )}
+          {resultados.length < job.processados && (
+            <p className="text-sm text-muted-foreground">
+              Este lote antigo não preservou todos os resultados individuais.
+            </p>
+          )}
+          {!resultados.length ? (
+            <p className="text-sm text-muted-foreground">Nenhuma conferência registrada neste lote.</p>
+          ) : (
+            <ResultadosConferencia resultados={resultados} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function MusePage() {
   const isAdmin = useIsAdmin();
@@ -139,39 +209,9 @@ function MusePage() {
             </p>
           ) : (
             <div className="divide-y">
-              {data.jobs.map((j) => {
-                const r = resumoJob(j);
-                return (
-                  <div key={j.id} className="py-2 flex flex-wrap items-center gap-2 text-sm">
-                    <span className="w-36 text-muted-foreground">
-                      {new Date(j.created_at).toLocaleString("pt-BR")}
-                    </span>
-                    <Badge variant="secondary">Muse</Badge>
-                    <Badge
-                      variant={
-                        j.status === "erro"
-                          ? "destructive"
-                          : j.status === "concluido"
-                            ? "default"
-                            : "secondary"
-                      }
-                    >
-                      {STATUS[j.status] ?? j.status}
-                    </Badge>
-                    <span>
-                      {j.processados}/{j.total} conferidas · {r.encerradas} encerradas ·{" "}
-                      {r.continuam} continuam atrasadas · {r.erros} erros
-                    </span>
-                    {j.mensagem && <span className="text-muted-foreground">— {j.mensagem}</span>}
-                    <Link
-                      to="/agente-1doc"
-                      className="ml-auto text-primary underline underline-offset-2"
-                    >
-                      Ver no Agente 1Doc
-                    </Link>
-                  </div>
-                );
-              })}
+              {data.jobs.map((j) => (
+                <JobMuse key={j.id} job={j} />
+              ))}
             </div>
           )}
         </CardContent>
