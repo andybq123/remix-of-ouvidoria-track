@@ -652,7 +652,7 @@ function BiPage() {
                   <Area
                     type="monotone"
                     dataKey="concluidas"
-                    name="Concluídas"
+                    name="Concluídas no mês"
                     stroke="var(--brusque-green)"
                     strokeWidth={2}
                     fill="url(#biConcluidas)"

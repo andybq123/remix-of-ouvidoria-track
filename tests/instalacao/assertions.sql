@@ -95,3 +95,24 @@ DO $$
 BEGIN
   ASSERT (SELECT count(*) FROM jsonb_to_recordset(public.bi_estatisticas(null)->'por_bairro') AS x(nome text, total int) WHERE nome = 'Bairro Teste') = 1, 'bairro do formato 1Doc não extraído';
 END $$;
+
+-- BI: por_mes conta "concluídas" pelo mês da conclusão (data_conclusao),
+-- não pelo mês da abertura. Regressão do "6" de novembro/2026.
+INSERT INTO public.protocolos (numero, tipo, assunto, status, secretaria_id, data_abertura, data_conclusao)
+  VALUES
+  ('9.997/2026', 'ouvidoria', 'Teste por_mes conclusao', 'concluido', '00000000-0000-0000-0000-0000000000c3', (date_trunc('month', now()) - interval '2 months')::date, (date_trunc('month', now()) - interval '1 month')::date),
+  ('9.996/2026', 'ouvidoria', 'Teste por_mes abertura', 'em_andamento', '00000000-0000-0000-0000-0000000000c3', (date_trunc('month', now()) - interval '1 month')::date, null);
+DO $$
+DECLARE
+  c_mes_passado int;
+  c_mes_retrasado int;
+BEGIN
+  SELECT (x->>'concluidas')::int INTO c_mes_passado
+  FROM jsonb_array_elements(public.bi_estatisticas(null)->'por_mes') x
+  WHERE x->>'mes' = to_char(date_trunc('month', now()) - interval '1 month', 'YYYY-MM');
+  SELECT (x->>'concluidas')::int INTO c_mes_retrasado
+  FROM jsonb_array_elements(public.bi_estatisticas(null)->'por_mes') x
+  WHERE x->>'mes' = to_char(date_trunc('month', now()) - interval '2 months', 'YYYY-MM');
+  ASSERT c_mes_passado = 1, 'por_mes não contou a conclusão no mês da conclusão';
+  ASSERT c_mes_retrasado = 0, 'por_mes contou a conclusão no mês da abertura';
+END $$;
