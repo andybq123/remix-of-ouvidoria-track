@@ -9,19 +9,13 @@ import { obterIconeSecretaria, SECRETARIA_ICONES } from "@/lib/secretaria-map-ic
 import { resumoPrazoMapa, type ResumoPrazoMapa } from "@/lib/prazo";
 import { atualizarMapaQuandoPronto } from "@/lib/map-ready";
 import { coberturaSaudeMapa } from "@/lib/map-health-coverage";
+import {
+  CATEGORIA_COLORS,
+  tipoPinoProtocolo,
+  vigilanciaPinSvg,
+} from "@/lib/pino-vigilancia";
 
 export { SECRETARIA_ICONES };
-
-// Color mapping by categoria (matches badge colors in src/lib/prazo.ts)
-const CATEGORIA_COLORS: Record<string, { fill: string; label: string }> = {
-  elogio:            { fill: "#16a34a", label: "Elogio" },              // green-600
-  reclamacao:        { fill: "#dc2626", label: "Reclamação" },          // red-600
-  pedido_informacao: { fill: "#9333ea", label: "Pedido de informação"}, // purple-600
-  esic:              { fill: "#0f766e", label: "Pedido e-SIC" },
-  denuncia:          { fill: "#000000", label: "Denúncia" },
-  solicitacao:       { fill: "#facc15", label: "Solicitação" },         // yellow-400
-  outros:            { fill: "#94a3b8", label: "Outros" },              // slate-400
-};
 
 function pinSvg(categoria?: string | null) {
   const c = CATEGORIA_COLORS[categoria ?? "outros"] ?? CATEGORIA_COLORS.outros;
@@ -668,10 +662,17 @@ export function ManifestacoesMap({
       });
 
       // Saúde sem unidade visível também recebe pino próprio, sem duplicar os totais das unidades.
-      // Vigilância (pinosIndividuais): todo protocolo com coordenadas ganha pino na ocorrência.
+      // Vigilância (pinosIndividuais): todo protocolo com coordenadas ganha o pino da
+      // Vigilância na ocorrência, com a cor da categoria.
       protocolosIndividuais.forEach((point) => {
         const el = document.createElement("div");
-        el.innerHTML = point.mapDepartment === "obras" ? obrasPinSvg(point.secretariaIcone) : pinSvg(point.categoria);
+        const tipoPino = tipoPinoProtocolo(point.mapDepartment, pinosIndividuais);
+        el.innerHTML =
+          tipoPino === "vigilancia"
+            ? vigilanciaPinSvg(point.categoria)
+            : tipoPino === "obras"
+              ? obrasPinSvg(point.secretariaIcone)
+              : pinSvg(point.categoria);
         el.style.cursor = "pointer";
         el.setAttribute("aria-label", `${point.mapDepartment === "obras" ? "Obras" : pinosIndividuais ? "Vigilância" : "Saúde"} · protocolo ${point.numero}`);
         const popupNode = document.createElement("div");
