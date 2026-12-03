@@ -6,6 +6,9 @@ const mock = vi.hoisted(() => ({
     protocolos: [] as any[],
     email_inbox_log: [] as any[],
     protocolo_historico: [] as any[],
+    secretarias: [] as any[],
+    locais: [] as any[],
+    assuntos: [] as any[],
   },
   ai: vi.fn(),
   rpc: vi.fn(),
@@ -226,5 +229,68 @@ describe("ingerirEmail: documentos que não são Ouvidoria nem e-SIC", () => {
       expect(res.ok).toBe(true);
       expect(mock.tables.protocolos).toHaveLength(0);
     }
+  });
+});
+
+describe("ingerirEmail: local da Vigilância Sanitária na ingestão", () => {
+  const contaSms = { id: "conta-sms", secretaria_id: "sms-id", created_by: null };
+
+  beforeEach(() => {
+    mock.tables.secretarias.push({ id: "sms-id", nome: "SMS - SECRETARIA DE SAÚDE", sigla: "SMS" });
+    mock.tables.locais.push(
+      { id: "vig-id", nome: "Vigilancia Sanitária", secretaria_id: "sms-id" },
+      { id: "ubs-id", nome: "UBS Santa Luzia", secretaria_id: "sms-id" },
+    );
+  });
+
+  function entradaOuvidoria(numero: string, assuntoCategoria: string) {
+    mock.ai.mockResolvedValue({
+      content: JSON.stringify({
+        numero,
+        assunto: `Ouvidoria ${numero}: ${assuntoCategoria}`,
+        assunto_categoria: assuntoCategoria,
+        solicitante: "Cidadão Teste",
+      }),
+      provider: "teste",
+    });
+    return {
+      account: contaSms,
+      remetente: "Prefeitura <notificacao@1doc.com.br>",
+      destinatario: "ouvidoria@exemplo.local",
+      assunto: `Ouvidoria ${numero} recebida`,
+      corpo: `Nova Ouvidoria recebida.\nNº: ${numero}\nAssunto: ${assuntoCategoria}\nDe: Cidadão Teste\nPara: SMS - SECRETARIA DE SAÚDE`,
+      externalId: `msg-${numero}`,
+    };
+  }
+
+  it("assunto Foco de dengue entra direto com o local Vigilância Sanitária, sem triagem", async () => {
+    const res = await ingerirEmail(entradaOuvidoria("4.161/2026", "Foco de dengue"));
+    expect(res.ok).toBe(true);
+    expect(mock.tables.protocolos[0]).toMatchObject({
+      numero: "4.161/2026",
+      secretaria_id: "sms-id",
+      local_id: "vig-id",
+      triagem_pendente: false,
+    });
+  });
+
+  it("assunto Condição sanitária irregular também ganha o local Vigilância Sanitária", async () => {
+    const res = await ingerirEmail(entradaOuvidoria("4.164/2026", "Condição sanitária irregular"));
+    expect(res.ok).toBe(true);
+    expect(mock.tables.protocolos[0]).toMatchObject({
+      secretaria_id: "sms-id",
+      local_id: "vig-id",
+      triagem_pendente: false,
+    });
+  });
+
+  it("assunto de UBS (Postos de Saúde) NÃO ganha o local da Vigilância e vai para triagem", async () => {
+    const res = await ingerirEmail(entradaOuvidoria("4.120/2026", "Postos de Saúde"));
+    expect(res.ok).toBe(true);
+    expect(mock.tables.protocolos[0]).toMatchObject({
+      secretaria_id: "sms-id",
+      local_id: null,
+      triagem_pendente: true,
+    });
   });
 });

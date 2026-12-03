@@ -105,6 +105,15 @@ const ASSUNTO_PARA_SECRETARIA: Record<string, string> = {
   "Transporte irregular": "SETRAM - SECRETARIA DE TRÂNSITO E MOBILIDADE",
 };
 
+// Assuntos da Vigilância Sanitária (subgrupo da Saúde com local único):
+// entram direto com o local "Vigilância Sanitária", sem triagem.
+const ASSUNTOS_VIGILANCIA = [
+  "Condição sanitária irregular",
+  "Falta de Higiene",
+  "Foco de dengue",
+  "Infestação / Proliferação de animais ou pragas",
+];
+
 function normalizarNumero(n: string): string[] {
   // Retorna variantes equivalentes do mesmo número (com/sem pontos de milhar)
   const trim = (n || "").trim();
@@ -504,7 +513,9 @@ export async function ingerirEmail(input: IngestInput): Promise<{ ok: boolean; p
 
     // Fallback: para secretarias sem subgrupos (todas exceto Saúde), o local
     // padrão deve ser a unidade com o mesmo nome/sigla da própria secretaria.
-    // Ex.: SEPLAN → local "SEPLAN". A Saúde tem várias UBS, então não se aplica.
+    // Ex.: SEPLAN → local "SEPLAN". A Saúde tem várias UBS, então não se aplica
+    // — exceto para os assuntos da Vigilância Sanitária, que têm um único
+    // local ("Vigilância Sanitária") e entram direto com ele, sem triagem.
     if (!emailEhEsic && secretariaId && !localId) {
       const { data: secRow } = await supabaseAdmin
         .from("secretarias")
@@ -524,6 +535,18 @@ export async function ingerirEmail(input: IngestInput): Promise<{ ok: boolean; p
           return alvos.some(a => n === a || n.includes(a) || a.includes(n));
         });
         if (hit) localId = hit.id;
+      } else if (secRow && ehSaude) {
+        // Usa "contém" porque o assunto pode vir prefixado (ex.:
+        // "Ouvidoria 4.161/2026: Foco de dengue"), como na regra de triagem.
+        const assuntoVig = norm(extr.assunto_categoria || extr.assunto || "");
+        if (ASSUNTOS_VIGILANCIA.some((a) => assuntoVig.includes(norm(a)))) {
+          const { data: locs } = await supabaseAdmin
+            .from("locais")
+            .select("id, nome")
+            .eq("secretaria_id", secretariaId);
+          const hit = (locs ?? []).find((l) => norm(l.nome) === "vigilancia sanitaria");
+          if (hit) localId = hit.id;
+        }
       }
     }
 
