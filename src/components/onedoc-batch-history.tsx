@@ -6,16 +6,79 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { getOnedocHistorico, type OnedocJob } from "@/lib/onedoc.functions";
-import { resumoResultados } from "@/lib/onedoc-history";
+import { resumoResultados, type OnedocResultado } from "@/lib/onedoc-history";
 import { ProtocoloDetailDialog } from "@/components/protocolo-detail-dialog";
 
 const estados: Record<string, string> = { pendente: "Aguardando agente", executando: "Conferindo", concluido: "Finalizado", erro: "Falha" };
 const dataHora = (data: string) => new Date(data).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
 
+type FiltroResultados = "todas" | "erros" | "encerradas" | "continuam";
+
+const FILTROS: { id: FiltroResultados; rotulo: string }[] = [
+  { id: "todas", rotulo: "Todas" },
+  { id: "erros", rotulo: "Com erro" },
+  { id: "encerradas", rotulo: "Encerradas" },
+  { id: "continuam", rotulo: "Continuam" },
+];
+
+function filtrarResultados(resultados: OnedocResultado[], filtro: FiltroResultados) {
+  if (filtro === "erros") return resultados.filter((r) => !!r.erro);
+  if (filtro === "encerradas") return resultados.filter((r) => !r.erro && r.concluido === true);
+  if (filtro === "continuam") return resultados.filter((r) => !r.erro && r.concluido !== true);
+  return resultados;
+}
+
+/** Tabela de resultados individuais de uma conferência, com filtro e paginação (25 por página). */
+export function ResultadosConferencia({ resultados }: { resultados: OnedocResultado[] }) {
+  const [pagina, setPagina] = useState(0);
+  const [filtro, setFiltro] = useState<FiltroResultados>("todas");
+  const [detalhe, setDetalhe] = useState<{ id: string } | null>(null);
+  const contagens: Record<FiltroResultados, number> = {
+    todas: resultados.length,
+    erros: resultados.filter((r) => !!r.erro).length,
+    encerradas: resultados.filter((r) => !r.erro && r.concluido === true).length,
+    continuam: resultados.filter((r) => !r.erro && r.concluido !== true).length,
+  };
+  const filtrados = filtrarResultados(resultados, filtro);
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / 25));
+  const paginaAtual = Math.min(pagina, totalPaginas - 1);
+  const visiveis = filtrados.slice(paginaAtual * 25, paginaAtual * 25 + 25);
+  const trocarFiltro = (f: FiltroResultados) => { setFiltro(f); setPagina(0); };
+  return <div className="space-y-3">
+    <div className="flex flex-wrap items-center gap-2">
+      {FILTROS.map((f) => (
+        <Button key={f.id} size="sm" variant={filtro === f.id ? "default" : "outline"} onClick={() => trocarFiltro(f.id)}>
+          {f.rotulo} ({contagens[f.id]})
+        </Button>
+      ))}
+    </div>
+    {!filtrados.length ? <p className="text-sm text-muted-foreground">Nenhum resultado neste filtro.</p> : <>
+      <Table>
+        <TableHeader><TableRow><TableHead>Ouvidoria</TableHead><TableHead>Secretaria</TableHead><TableHead>Conferência</TableHead><TableHead>Assunto / Categoria</TableHead><TableHead>Endereço</TableHead><TableHead>Conclusão</TableHead></TableRow></TableHeader>
+        <TableBody>{visiveis.map((r) => <TableRow key={r.id}>
+          <TableCell className="min-w-36"><Button variant="link" size="sm" onClick={() => setDetalhe({ id: r.id })}>{r.numero ?? r.id}</Button>{r.assunto && <p className="text-xs text-muted-foreground break-words">{r.assunto}</p>}</TableCell>
+          <TableCell className="min-w-36">{r.secretaria_nome ?? "Não registrada"}</TableCell>
+          <TableCell className="min-w-36">{r.erro ? <span className="text-destructive break-words">{r.erro}</span> : <>Verificada{r.situacao && <p className="text-xs text-muted-foreground">{r.situacao}</p>}</>}{r.verificado_em && <p className="text-xs text-muted-foreground">{dataHora(r.verificado_em)}</p>}</TableCell>
+          <TableCell className="min-w-56 max-w-80 break-words">
+            {r.assunto_atualizado && <div><Badge variant="secondary">Assunto atualizado</Badge><p>{r.assunto_novo}</p><p className="text-xs text-muted-foreground">Anterior: {r.assunto_anterior ?? "—"}</p></div>}
+            {r.categoria_atualizada && <div className="mt-1"><Badge variant="secondary">Categoria atualizada</Badge><p>{r.categoria_nova}</p><p className="text-xs text-muted-foreground">Anterior: {r.categoria_anterior ?? "—"}</p></div>}
+            {!r.assunto_atualizado && !r.categoria_atualizada && "Sem alteração"}
+          </TableCell>
+          <TableCell className="min-w-56 max-w-80 break-words">
+            {r.endereco_atualizado ? <><Badge variant="secondary">Atualizado</Badge><p className="mt-1">{r.endereco_novo}</p>{r.endereco_anterior && <p className="text-xs text-muted-foreground">Anterior: {r.endereco_anterior}</p>}</> : r.endereco_atualizado === false ? "Sem alteração" : "Não registrado"}
+            {r.localizacao_atualizada && <p className="text-xs text-muted-foreground">Ponto no mapa atualizado</p>}
+          </TableCell>
+          <TableCell className="min-w-36">{r.concluido ? <><Badge>Concluída</Badge>{r.data_conclusao && <p className="text-xs mt-1">{r.data_conclusao.split("-").reverse().join("/")}</p>}</> : "Não concluída pelo agente"}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+      {filtrados.length > 25 && <div className="flex items-center justify-end gap-2"><Button size="sm" variant="outline" disabled={paginaAtual === 0} onClick={() => setPagina(paginaAtual - 1)}>Anteriores</Button><span className="text-xs">{paginaAtual + 1}/{totalPaginas}</span><Button size="sm" variant="outline" disabled={(paginaAtual + 1) * 25 >= filtrados.length} onClick={() => setPagina(paginaAtual + 1)}>Próximas</Button></div>}
+    </>}
+    <ProtocoloDetailDialog protocolo={detalhe} open={!!detalhe} onOpenChange={(v) => !v && setDetalhe(null)} />
+  </div>;
+}
+
 function Lote({ job }: { job: OnedocJob }) {
   const [aberto, setAberto] = useState(false);
-  const [pagina, setPagina] = useState(0);
-  const [detalhe, setDetalhe] = useState<{ id: string } | null>(null);
   const resultados = Array.isArray(job.resultados) ? job.resultados : [];
   const resumo = resumoResultados(resultados);
   const secretarias = job.contexto?.secretarias?.map((s) => s.nome).join(", ") || "Secretaria não registrada";
@@ -35,29 +98,8 @@ function Lote({ job }: { job: OnedocJob }) {
       {job.mensagem && <p className="text-sm text-muted-foreground break-words">{job.mensagem}</p>}
       {job.finalizado_em && <p className="text-xs text-muted-foreground">Finalizado em {dataHora(job.finalizado_em)}</p>}
       {resultados.length < job.processados && <p className="text-sm text-muted-foreground">Este lote antigo não preservou todos os resultados individuais.</p>}
-      {!resultados.length ? <p className="text-sm text-muted-foreground">Nenhuma conferência registrada neste lote.</p> : <>
-        <Table>
-          <TableHeader><TableRow><TableHead>Ouvidoria</TableHead><TableHead>Secretaria</TableHead><TableHead>Conferência</TableHead><TableHead>Assunto / Categoria</TableHead><TableHead>Endereço</TableHead><TableHead>Conclusão</TableHead></TableRow></TableHeader>
-          <TableBody>{resultados.slice(pagina * 25, pagina * 25 + 25).map((r) => <TableRow key={r.id}>
-            <TableCell className="min-w-36"><Button variant="link" size="sm" onClick={() => setDetalhe({ id: r.id })}>{r.numero ?? r.id}</Button>{r.assunto && <p className="text-xs text-muted-foreground break-words">{r.assunto}</p>}</TableCell>
-            <TableCell className="min-w-36">{r.secretaria_nome ?? "Não registrada"}</TableCell>
-            <TableCell className="min-w-36">{r.erro ? <span className="text-destructive break-words">{r.erro}</span> : "Verificada"}{r.verificado_em && <p className="text-xs text-muted-foreground">{dataHora(r.verificado_em)}</p>}</TableCell>
-            <TableCell className="min-w-56 max-w-80 break-words">
-              {r.assunto_atualizado && <div><Badge variant="secondary">Assunto atualizado</Badge><p>{r.assunto_novo}</p><p className="text-xs text-muted-foreground">Anterior: {r.assunto_anterior ?? "—"}</p></div>}
-              {r.categoria_atualizada && <div className="mt-1"><Badge variant="secondary">Categoria atualizada</Badge><p>{r.categoria_nova}</p><p className="text-xs text-muted-foreground">Anterior: {r.categoria_anterior ?? "—"}</p></div>}
-              {!r.assunto_atualizado && !r.categoria_atualizada && "Sem alteração"}
-            </TableCell>
-            <TableCell className="min-w-56 max-w-80 break-words">
-              {r.endereco_atualizado ? <><Badge variant="secondary">Atualizado</Badge><p className="mt-1">{r.endereco_novo}</p>{r.endereco_anterior && <p className="text-xs text-muted-foreground">Anterior: {r.endereco_anterior}</p>}</> : r.endereco_atualizado === false ? "Sem alteração" : "Não registrado"}
-              {r.localizacao_atualizada && <p className="text-xs text-muted-foreground">Ponto no mapa atualizado</p>}
-            </TableCell>
-            <TableCell className="min-w-36">{r.concluido ? <><Badge>Concluída</Badge>{r.data_conclusao && <p className="text-xs mt-1">{r.data_conclusao.split("-").reverse().join("/")}</p>}</> : "Não concluída pelo agente"}</TableCell>
-          </TableRow>)}</TableBody>
-        </Table>
-        {resultados.length > 25 && <div className="flex items-center justify-end gap-2"><Button size="sm" variant="outline" disabled={pagina === 0} onClick={() => setPagina(pagina - 1)}>Anteriores</Button><span className="text-xs">{pagina + 1}/{Math.ceil(resultados.length / 25)}</span><Button size="sm" variant="outline" disabled={(pagina + 1) * 25 >= resultados.length} onClick={() => setPagina(pagina + 1)}>Próximas</Button></div>}
-      </>}
+      {!resultados.length ? <p className="text-sm text-muted-foreground">Nenhuma conferência registrada neste lote.</p> : <ResultadosConferencia resultados={resultados} />}
     </div>}
-    <ProtocoloDetailDialog protocolo={detalhe} open={!!detalhe} onOpenChange={(v) => !v && setDetalhe(null)} />
   </div>;
 }
 
