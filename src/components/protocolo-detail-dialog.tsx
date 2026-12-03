@@ -82,7 +82,7 @@ export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenCh
   // Após a importação, antigos passam a ser rows normais e devem ser plenamente editáveis.
   const isLegacyProp = protocoloProp?.__antigo === true;
 
-  const { data: protocoloFresh } = useQuery({
+  const { data: protocoloFresh, isError: erroCarregamento } = useQuery({
     queryKey: ["protocolo", protocoloProp?.id],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -270,6 +270,30 @@ export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenCh
   });
 
   if (!protocolo) return null;
+  // Aberto só com o id (históricos de conferência): o registro completo
+  // ainda não chegou e o corpo usa data_abertura, tipo e prazo — sem eles
+  // o render quebra (formatDate/PRAZOS) e a página inteira cai no erro
+  // genérico. Mostra "carregando" até o registro chegar.
+  if (open && protocoloProp?.id && !isLegacyProp && !protocoloFresh) {
+    return (
+      <TooltipProvider delayDuration={200}>
+        <Dialog open={open} onOpenChange={onOpenChange}>
+          <DialogContent className="max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>
+                {erroCarregamento ? "Não foi possível carregar" : "Carregando ouvidoria…"}
+              </DialogTitle>
+            </DialogHeader>
+            <p className="text-sm text-muted-foreground">
+              {erroCarregamento
+                ? "Os dados desta ouvidoria não puderam ser carregados. Feche e tente novamente."
+                : "Buscando os dados da ouvidoria."}
+            </p>
+          </DialogContent>
+        </Dialog>
+      </TooltipProvider>
+    );
+  }
   const s = situacaoProtocolo(protocolo);
   const sla = calcularSla(protocolo as any);
 
