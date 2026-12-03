@@ -48,7 +48,7 @@ import { format, startOfMonth, subMonths, differenceInDays } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useRealtimeSync } from "@/hooks/realtime-sync-context";
 import { MapDepartmentToggle } from "@/components/map-department-toggle";
-import { mapDepartmentOf, matchesMapDepartment, ehVigilancia, VIGILANCIA_LOCAL_ID, type MapDepartmentScope } from "@/lib/map-departments";
+import { mapDepartmentOf, matchesMapDepartment, protocoloNoEscopoMapa, VIGILANCIA_LOCAL_ID, type MapDepartmentScope } from "@/lib/map-departments";
 import { coberturaSaudeMapa, coberturaVigilanciaMapa } from "@/lib/map-health-coverage";
 
 const DASHBOARD_COLUNAS =
@@ -220,9 +220,15 @@ function Dashboard() {
     [mapSecretarias],
   );
   // Vigilância: só o local da Vigilância Sanitária (os demais locais da Saúde ficam fora).
+  // Saúde: todos os locais da SMS, menos o da Vigilância — ele só aparece
+  // no mapa da Vigilância, senão ficaria um marcador com 0 protocolos no mapa da Saúde.
   const mapLocais = useMemo(
-    () => (locaisComCoord as any[]).filter((l) =>
-      mapScope === "vigilancia" ? l.id === VIGILANCIA_LOCAL_ID : mapDepartmentIds.has(l.secretaria_id)),
+    () => (locaisComCoord as any[]).filter((l) => {
+      if (mapScope === "vigilancia") return l.id === VIGILANCIA_LOCAL_ID;
+      if (!mapDepartmentIds.has(l.secretaria_id)) return false;
+      if (mapScope === "saude") return l.id !== VIGILANCIA_LOCAL_ID;
+      return true;
+    }),
     [locaisComCoord, mapDepartmentIds, mapScope],
   );
   const mapProtocolos = useMemo(
@@ -230,7 +236,7 @@ function Dashboard() {
     // (estoque + entradas). Obras: só as atrasadas até o fim do mês
     // (ou até hoje, em "Todos os meses"/mês atual).
     () => acumulados.filter((p: any) => {
-      if (mapScope === "vigilancia") return ehVigilancia(p);
+      if (!protocoloNoEscopoMapa(p, mapScope)) return false;
       if (!mapDepartmentIds.has(p.secretaria_id)) return false;
       if (mapDepartmentOf(p.secretarias ?? {}) === "obras") {
         return estavaAtrasadoNaData(p as any, refDateAtraso).atrasado;
