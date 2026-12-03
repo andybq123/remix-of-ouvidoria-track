@@ -182,7 +182,7 @@ function MapaPage() {
       fetchAllPaginated((from, to) =>
         supabase
           .from("protocolos")
-          .select("id, numero, numero_esic, assunto, status, local_id, secretaria_id, tipo, prorrogado, data_abertura, data_conclusao, data_prorrogacao")
+          .select("id, numero, numero_esic, assunto, status, local_id, secretaria_id, tipo, prorrogado, data_abertura, data_conclusao, data_prorrogacao, secretarias(nome, sigla)")
           .eq("triagem_pendente", false)
           .in("secretaria_id", secretariaIdsSelecionadas)
           .not("local_id", "is", null)
