@@ -23,6 +23,15 @@ describe("ouvidorias da Saúde no mapa", () => {
     expect(result.porUnidade).toBe(1);
     expect(result.individuais).toHaveLength(0);
   });
+  it("conta no badge da unidade um protocolo concluído no período (efeito do acumulado)", () => {
+    // Com o mapa acumulado, a lista que alimenta a cobertura inclui os
+    // concluídos no mês — e eles continuam contando na unidade visível.
+    const p = { ...base, local_id: "ubs", status: "concluido", data_abertura: "2026-10-15", data_conclusao: "2026-11-10" };
+    const result = coberturaSaudeMapa([p], [{ id: "ubs" }]);
+    expect(result.porUnidade).toBe(1);
+    expect(result.individuais).toHaveLength(0);
+    expect(result.semLocalizacao).toHaveLength(0);
+  });
   it("preserva novembro/2026 pelo mês de abertura e exclui outubro", () => {
     const points = [
       { ...base, id: "3804/2026", data_abertura: "2026-11-01" },

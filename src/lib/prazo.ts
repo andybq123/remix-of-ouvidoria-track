@@ -125,6 +125,35 @@ export function estavaAtrasadoNaData(
   return { atrasado: venceuAntes && !concluidoNaData, diasAtraso, prazoFinal };
 }
 
+/**
+ * Acumulado do mês: estava aberto em algum momento do período [inicio, fim].
+ * - data_abertura <= fim (abriu até o fim do período)
+ * - E ainda não concluído, ou concluído em/ após o início do período
+ * Concluído sem data_conclusao conta como concluído no dia da abertura
+ * (hoje são 0 casos no banco, mas a defesa evita sumir com o protocolo).
+ *
+ * Exemplo do usuário: outubro com 100 abertas, 40 concluídas até 01/11 →
+ * novembro mostra as 60 restantes + as abertas em novembro.
+ */
+export type ProtocoloPeriodoInput = {
+  data_abertura: string;
+  status: StatusProtocolo;
+  data_conclusao?: string | null;
+};
+
+export function esteveAbertoNoPeriodo(
+  p: ProtocoloPeriodoInput,
+  inicio: string, // YYYY-MM-DD (inclusivo)
+  fim: Date, // fim do período (fim do mês, ou "agora" no mês atual)
+): boolean {
+  if (!p.data_abertura) return false;
+  const abertura = new Date(p.data_abertura + "T00:00:00");
+  if (abertura > fim) return false;
+  if (p.status !== "concluido") return true;
+  const conclusao = p.data_conclusao ?? p.data_abertura;
+  return new Date(conclusao + "T00:00:00") >= new Date(inicio + "T00:00:00");
+}
+
 /** Fim do mês (23:59:59) para YYYY-MM. Se for o mês corrente, retorna "agora". */
 export function endOfMonthOrNow(ym: string): Date {
   const now = new Date();

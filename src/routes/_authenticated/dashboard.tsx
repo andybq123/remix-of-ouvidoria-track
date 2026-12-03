@@ -11,7 +11,7 @@ import { OnedocAgentButton } from "@/components/onedoc-agent-button";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { usePodeTriar } from "@/hooks/use-pode-triar";
 import { idsOuvidorias1doc } from "@/lib/onedoc-batch";
-import { situacaoProtocolo, calcularPrazo, estavaAtrasadoNaData, endOfMonthOrNow, CATEGORIAS, calcularSla, resumoOperacional, categoriaDoProtocolo, type CategoriaProtocolo } from "@/lib/prazo";
+import { situacaoProtocolo, calcularPrazo, estavaAtrasadoNaData, esteveAbertoNoPeriodo, endOfMonthOrNow, CATEGORIAS, calcularSla, resumoOperacional, categoriaDoProtocolo, type CategoriaProtocolo } from "@/lib/prazo";
 import {
   AlertTriangle, CheckCircle2, Clock, FileText, Smile,
   Timer, Download, MapPin, TrendingUp, Lightbulb, Building, ShieldCheck, Activity,
@@ -28,7 +28,7 @@ import { Inbox } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
-import { currentMonthValue, monthOptionsFromDates, isInMonth, formatMonthLabel } from "@/lib/month-filter";
+import { currentMonthValue, monthRange, monthOptionsContinuous, isInMonth, formatMonthLabel } from "@/lib/month-filter";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -80,7 +80,7 @@ function Dashboard() {
   const [drill, setDrill] = useState<{
     titleBase: string;
     predicate: (p: any) => boolean;
-    source: "filtrados" | "all";
+    source: "filtrados" | "all" | "acumulados";
     comFiltros?: boolean;
   } | null>(null);
   const [detail, setDetail] = useState<any | null>(null);
@@ -191,6 +191,23 @@ function Dashboard() {
     () => (mes === "all" ? allEnriched : allEnriched.filter(p => isInMonth(p.data_abertura, mes))),
     [allEnriched, mes],
   );
+  // Atrasados ACUMULADOS até o fim do mês selecionado (ou até hoje se "all"/mês atual).
+  // Considera todo o dataset, não só o filtrado por data_abertura.
+  const refDateAtraso = useMemo(
+    () => (mes === "all" ? new Date() : endOfMonthOrNow(mes)),
+    [mes],
+  );
+  // Base acumulada dos mapas: o que estava aberto em algum momento do mês
+  // selecionado — estoque do mês anterior + entradas do mês. Em "Todos os
+  // meses" reduz-se a tudo, como hoje.
+  const acumulados = useMemo(
+    () => {
+      if (mes === "all") return allEnriched;
+      const { start } = monthRange(mes);
+      return allEnriched.filter((p) => esteveAbertoNoPeriodo(p as any, start, refDateAtraso));
+    },
+    [allEnriched, mes, refDateAtraso],
+  );
   // Vigilância: sem marcador da secretaria SMS — só o local da Vigilância.
   const mapSecretarias = useMemo(
     () => mapScope === "vigilancia"
@@ -209,17 +226,18 @@ function Dashboard() {
     [locaisComCoord, mapDepartmentIds, mapScope],
   );
   const mapProtocolos = useMemo(
-    // Obras: todas as atrasadas, de qualquer mês (atrasos são antigos por definição).
-    // Vigilância: local da Vigilância ou um dos 4 assuntos, no mês selecionado, todos os status.
-    () => (mapScope === "obras" ? allEnriched : filtrados).filter((p: any) => {
+    // Acumulado: o mapa mostra o que estava aberto no mês selecionado
+    // (estoque + entradas). Obras: só as atrasadas até o fim do mês
+    // (ou até hoje, em "Todos os meses"/mês atual).
+    () => acumulados.filter((p: any) => {
       if (mapScope === "vigilancia") return ehVigilancia(p);
       if (!mapDepartmentIds.has(p.secretaria_id)) return false;
       if (mapDepartmentOf(p.secretarias ?? {}) === "obras") {
-        return p._s?.situacao === "vencido";
+        return estavaAtrasadoNaData(p as any, refDateAtraso).atrasado;
       }
       return true;
     }),
-    [filtrados, allEnriched, mapScope, mapDepartmentIds],
+    [acumulados, mapScope, mapDepartmentIds, refDateAtraso],
   );
   const localCoordById = useMemo(
     () => new Map((locaisComCoord as any[]).map((l) => [l.id, { lat: l.latitude, lng: l.longitude }])),
@@ -261,10 +279,6 @@ function Dashboard() {
 
   // Atrasados ACUMULADOS até o fim do mês selecionado (ou até hoje se "all"/mês atual).
   // Considera todo o dataset, não só o filtrado por data_abertura.
-  const refDateAtraso = useMemo(
-    () => (mes === "all" ? new Date() : endOfMonthOrNow(mes)),
-    [mes],
-  );
   const atrasadosAcum = useMemo(
     () =>
       allEnriched
@@ -415,8 +429,8 @@ function Dashboard() {
       .slice(0, 10);
   }, [filtrados]);
 
-  const openDrill = (title: string, predicate: (p: any) => boolean) => {
-    setDrill({ titleBase: title, predicate, source: "filtrados" });
+  const openDrill = (title: string, predicate: (p: any) => boolean, source: "filtrados" | "all" | "acumulados" = "filtrados") => {
+    setDrill({ titleBase: title, predicate, source });
   };
   const openDrillDoDia = (title: string, predicate: (p: any) => boolean, comFiltros = false) => {
     setDrill({ titleBase: title, predicate, source: "all", comFiltros });
@@ -426,16 +440,17 @@ function Dashboard() {
   // updates the list without closing it.
   const drillItems = useMemo(() => {
     if (!drill) return [];
-    const base = drill.source === "all" ? allEnriched : filtrados;
+    const base = drill.source === "all" ? allEnriched : drill.source === "acumulados" ? acumulados : filtrados;
     return base.filter(drill.predicate);
-  }, [drill, allEnriched, filtrados]);
+  }, [drill, allEnriched, filtrados, acumulados]);
   const drillData = useMemo(
     () => (drill ? { title: `${drill.titleBase} (${drillItems.length})`, items: drillItems, comFiltros: !!drill.comFiltros } : null),
     [drill, drillItems],
   );
 
   const opcoesMes = useMemo(
-    () => monthOptionsFromDates(allEnriched.map(p => p.data_abertura)),
+    // Intervalo contínuo: um mês sem abertura, mas com estoque acumulado, continua na lista.
+    () => monthOptionsContinuous(allEnriched.map(p => p.data_abertura)),
     [allEnriched],
   );
 
@@ -1029,7 +1044,7 @@ function Dashboard() {
                 assunto: p.assunto,
                 endereco: p.endereco,
                 status: p.status,
-                atrasada: situacaoProtocolo(p as any).situacao === "vencido",
+                atrasada: estavaAtrasadoNaData(p as any, refDateAtraso).atrasado,
                 secretaria: p.secretarias?.nome,
                 secretariaIcone: p.secretarias?.icone,
                 data_abertura: p.data_abertura,
@@ -1045,12 +1060,12 @@ function Dashboard() {
           />
           {mapScope === "saude" && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>Saúde · {mes === "all" ? "Todos os meses" : formatMonthLabel(mes)} · <strong>{mapProtocolos.length}</strong> ouvidoria(s)</span>
+              <span>Saúde · {mes === "all" ? "Todos os meses" : `acumuladas até ${formatMonthLabel(mes)}`} · <strong>{mapProtocolos.length}</strong> ouvidoria(s)</span>
               <span>· <strong>{coberturaSaude.porUnidade + coberturaSaude.individuais.length}</strong> localizada(s)</span>
               {coberturaSaude.semLocalizacao.length > 0 && (
                 <Button variant="link" size="sm" className="h-auto px-0 py-0 text-xs" onClick={() => {
                   const ids = new Set(coberturaSaude.semLocalizacao.map(p => p.id));
-                  openDrill("Saúde — sem localização", p => ids.has(p.id));
+                  openDrill("Saúde — sem localização", p => ids.has(p.id), "acumulados");
                 }}>
                   {coberturaSaude.semLocalizacao.length} sem localização
                 </Button>
@@ -1059,12 +1074,12 @@ function Dashboard() {
           )}
           {mapScope === "vigilancia" && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>Vigilância · {mes === "all" ? "Todos os meses" : formatMonthLabel(mes)} · <strong>{mapProtocolos.length}</strong> ouvidoria(s)</span>
+              <span>Vigilância · {mes === "all" ? "Todos os meses" : `acumuladas até ${formatMonthLabel(mes)}`} · <strong>{mapProtocolos.length}</strong> ouvidoria(s)</span>
               <span>· <strong>{coberturaVigilancia.individuais.length}</strong> localizada(s)</span>
               {coberturaVigilancia.semLocalizacao.length > 0 && (
                 <Button variant="link" size="sm" className="h-auto px-0 py-0 text-xs" onClick={() => {
                   const ids = new Set(coberturaVigilancia.semLocalizacao.map(p => p.id));
-                  openDrill("Vigilância — sem localização", p => ids.has(p.id));
+                  openDrill("Vigilância — sem localização", p => ids.has(p.id), "acumulados");
                 }}>
                   {coberturaVigilancia.semLocalizacao.length} sem localização
                 </Button>
@@ -1073,7 +1088,7 @@ function Dashboard() {
           )}
           {mapScope === "obras" && (
             <p className="text-xs text-muted-foreground mt-2">
-              Mostrando <strong>{mapProtocolos.length}</strong> ouvidoria(s) de Obras <strong>atrasadas</strong> (todos os meses).
+              Mostrando <strong>{mapProtocolos.length}</strong> ouvidoria(s) de Obras <strong>atrasadas</strong>{mes === "all" ? " (todos os meses)" : ` até ${formatMonthLabel(mes)}`}.
               {obrasSemCoord > 0 && (
                 <> {obrasSemCoord} atrasada(s) ainda sem localização no mapa — abra o protocolo e marque o endereço para o pino aparecer.</>
               )}
