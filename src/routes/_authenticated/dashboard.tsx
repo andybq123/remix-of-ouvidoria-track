@@ -48,7 +48,7 @@ import { format, startOfMonth, subMonths, differenceInDays } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useRealtimeSync } from "@/hooks/realtime-sync-context";
 import { MapDepartmentToggle } from "@/components/map-department-toggle";
-import { mapDepartmentOf, matchesMapDepartment, protocoloNoEscopoMapa, VIGILANCIA_LOCAL_ID, type MapDepartmentScope } from "@/lib/map-departments";
+import { mapDepartmentOf, matchesMapDepartment, filtrarProtocolosMapa, VIGILANCIA_LOCAL_ID, type MapDepartmentScope } from "@/lib/map-departments";
 import { coberturaSaudeMapa, coberturaVigilanciaMapa } from "@/lib/map-health-coverage";
 
 const DASHBOARD_COLUNAS =
@@ -235,14 +235,7 @@ function Dashboard() {
     // Acumulado: o mapa mostra o que estava aberto no mês selecionado
     // (estoque + entradas). Obras: só as atrasadas até o fim do mês
     // (ou até hoje, em "Todos os meses"/mês atual).
-    () => acumulados.filter((p: any) => {
-      if (!protocoloNoEscopoMapa(p, mapScope)) return false;
-      if (!mapDepartmentIds.has(p.secretaria_id)) return false;
-      if (mapDepartmentOf(p.secretarias ?? {}) === "obras") {
-        return estavaAtrasadoNaData(p as any, refDateAtraso).atrasado;
-      }
-      return true;
-    }),
+    () => filtrarProtocolosMapa(acumulados, mapScope, mapDepartmentIds, refDateAtraso),
     [acumulados, mapScope, mapDepartmentIds, refDateAtraso],
   );
   const localCoordById = useMemo(
@@ -256,8 +249,8 @@ function Dashboard() {
       lat: p.latitude ?? localCoordById.get(p.local_id)?.lat ?? NaN,
       lng: p.longitude ?? localCoordById.get(p.local_id)?.lng ?? NaN,
       mapDepartment: mapDepartmentOf(p.secretarias ?? {}),
-    })), mapLocais),
-    [mapProtocolos, localCoordById, mapLocais],
+    })),),
+    [mapProtocolos, localCoordById],
   );
   // Vigilância: sem absorção pela unidade — só as coordenadas próprias contam como localizada.
   const coberturaVigilancia = useMemo(

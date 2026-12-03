@@ -4,22 +4,33 @@ import { isInMonth } from "./month-filter";
 
 describe("ouvidorias da Saúde no mapa", () => {
   const base = { id: "3804", lat: NaN, lng: NaN, mapDepartment: "saude" };
-  it("conta na unidade visível mesmo sem coordenadas do protocolo", () => {
-    const result = coberturaSaudeMapa([{ ...base, local_id: "ubs" }], [{ id: "ubs" }]);
+  it("conta na unidade o protocolo com local, mesmo sem coordenadas próprias", () => {
+    const result = coberturaSaudeMapa([{ ...base, local_id: "ubs" }]);
     expect(result.porUnidade).toBe(1);
     expect(result.individuais).toHaveLength(0);
     expect(result.semLocalizacao).toHaveLength(0);
   });
-  it("mostra pino próprio quando tem endereço localizado mas não unidade visível", () => {
+  it("conta na unidade o protocolo de UBS sem coordenadas no cadastro, sem pino individual", () => {
+    // Decisão do usuário (2026-12-03): UBS sem marcador no mapa não vira
+    // pino — a unidade é dona da contagem mesmo sem coordenadas. Antes, só
+    // contava quando o local estava na lista de visíveis, e esses protocolos
+    // ganhavam pino individual no mapa da Saúde.
     const p = { ...base, local_id: "sem-coordenadas", lat: -27.1, lng: -48.9 };
-    expect(coberturaSaudeMapa([p], []).individuais).toEqual([p]);
+    const result = coberturaSaudeMapa([p]);
+    expect(result.porUnidade).toBe(1);
+    expect(result.individuais).toHaveLength(0);
+    expect(result.semLocalizacao).toHaveLength(0);
+  });
+  it("mostra pino próprio só para a ouvidoria sem unidade (sem local)", () => {
+    const p = { ...base, local_id: null, lat: -27.1, lng: -48.9 };
+    expect(coberturaSaudeMapa([p]).individuais).toEqual([p]);
   });
   it("mantém disponível para tratamento a ouvidoria sem unidade e sem coordenadas", () => {
-    expect(coberturaSaudeMapa([base], []).semLocalizacao).toEqual([base]);
+    expect(coberturaSaudeMapa([base]).semLocalizacao).toEqual([base]);
   });
   it("não duplica ouvidorias que já estão contadas na unidade", () => {
     const p = { ...base, local_id: "ubs", lat: -27.1, lng: -48.9 };
-    const result = coberturaSaudeMapa([p], [{ id: "ubs" }]);
+    const result = coberturaSaudeMapa([p]);
     expect(result.porUnidade).toBe(1);
     expect(result.individuais).toHaveLength(0);
   });
@@ -27,7 +38,7 @@ describe("ouvidorias da Saúde no mapa", () => {
     // Com o mapa acumulado, a lista que alimenta a cobertura inclui os
     // concluídos no mês — e eles continuam contando na unidade visível.
     const p = { ...base, local_id: "ubs", status: "concluido", data_abertura: "2026-10-15", data_conclusao: "2026-11-10" };
-    const result = coberturaSaudeMapa([p], [{ id: "ubs" }]);
+    const result = coberturaSaudeMapa([p]);
     expect(result.porUnidade).toBe(1);
     expect(result.individuais).toHaveLength(0);
     expect(result.semLocalizacao).toHaveLength(0);
@@ -37,7 +48,7 @@ describe("ouvidorias da Saúde no mapa", () => {
       { ...base, id: "3804/2026", data_abertura: "2026-11-01" },
       { ...base, id: "outubro", data_abertura: "2026-10-31" },
     ].filter(p => isInMonth(p.data_abertura, "2026-11"));
-    expect(coberturaSaudeMapa(points, []).semLocalizacao.map(p => p.id)).toEqual(["3804/2026"]);
+    expect(coberturaSaudeMapa(points).semLocalizacao.map(p => p.id)).toEqual(["3804/2026"]);
   });
 });
 

@@ -478,8 +478,8 @@ export function ManifestacoesMap({
   const protocolosIndividuais = useMemo(
     () => pinosIndividuais
       ? valid
-      : [...validProtocolosObras, ...coberturaSaudeMapa(points, validLocais).individuais],
-    [pinosIndividuais, valid, validProtocolosObras, points, validLocais],
+      : [...validProtocolosObras, ...coberturaSaudeMapa(points).individuais],
+    [pinosIndividuais, valid, validProtocolosObras, points],
   );
   // Group health units that share the same (rounded) coordinates so they become a cluster
   const localGroups = useMemo(() => {
