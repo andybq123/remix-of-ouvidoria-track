@@ -42,6 +42,30 @@ export function monthOptionsFromDates(dates: (string | null | undefined)[]): { v
     });
 }
 
+/**
+ * Builds a descending list of {value: YYYY-MM, label} for EVERY month
+ * between the earliest date and the current month (inclusive), so a month
+ * without any opening — but with accumulated stock — still appears in the
+ * selector (used by the dashboard maps, which show the acumulado).
+ */
+export function monthOptionsContinuous(dates: (string | null | undefined)[]): { value: string; label: string }[] {
+  const current = currentMonthValue();
+  const valid = dates.filter((d): d is string => !!d && /^\d{4}-\d{2}/.test(d)).map(d => d.slice(0, 7));
+  if (valid.length === 0) return [{ value: current, label: formatMonthLabel(current) }];
+  let min = valid[0];
+  for (const v of valid) if (v < min) min = v;
+  const [cy, cm] = current.split("-").map(Number);
+  let [y, m] = min.split("-").map(Number);
+  const out: { value: string; label: string }[] = [];
+  while (y < cy || (y === cy && m <= cm)) {
+    const v = `${y}-${String(m).padStart(2, "0")}`;
+    out.push({ value: v, label: formatMonthLabel(v) });
+    m++;
+    if (m > 12) { m = 1; y++; }
+  }
+  return out.reverse();
+}
+
 export function formatMonthLabel(ym: string): string {
   const [y, m] = ym.split("-").map(Number);
   return `${MESES_PT[m - 1]}/${y}`;

@@ -12,7 +12,7 @@ import { Plus, HeartPulse, Search } from "lucide-react";
 import { ProtocoloDetailDialog } from "@/components/protocolo-detail-dialog";
 import { toast } from "sonner";
 import { MapPointPicker } from "@/components/map-point-picker";
-import { categoriaDoProtocolo, situacaoProtocolo } from "@/lib/prazo";
+import { categoriaDoProtocolo, situacaoProtocolo, estavaAtrasadoNaData } from "@/lib/prazo";
 import { escoposMapaPermitidos, mapDepartmentOf, matchesMapDepartment, ehVigilancia, VIGILANCIA_LOCAL_ID, type MapDepartmentScope } from "@/lib/map-departments";
 import { MapDepartmentToggle } from "@/components/map-department-toggle";
 import {
@@ -40,11 +40,27 @@ export const Route = createFileRoute("/_authenticated/mapa")({
 
 const layoutApi = getRouteApi("/_authenticated");
 
+/** Filtro "Exibir" do /mapa (um só controle no lugar dos antigos Status/Prazo). */
+export type ExibirFiltro = "todas" | "abertas" | "atrasadas" | "finalizadas";
+const EXIBIR_OPCOES: { value: ExibirFiltro; label: string }[] = [
+  { value: "todas", label: "Todas" },
+  { value: "abertas", label: "Em aberto" },
+  { value: "atrasadas", label: "Atrasadas" },
+  { value: "finalizadas", label: "Finalizadas" },
+];
+
+/** "Atrasadas" avalia o atraso até hoje (o /mapa não tem seletor de mês nesta etapa). */
+export function passaFiltroExibir(p: any, exibir: ExibirFiltro, ref: Date): boolean {
+  if (exibir === "todas") return true;
+  if (exibir === "abertas") return p.status !== "concluido";
+  if (exibir === "finalizadas") return p.status === "concluido";
+  return p.status !== "concluido" && estavaAtrasadoNaData(p as any, ref).atrasado;
+}
+
 function MapaPage() {
   const { user } = layoutApi.useRouteContext();
   const [mapScope, setMapScope] = useState<MapDepartmentScope>("saude");
-  const [status, setStatus] = useState<string>("todos");
-  const [prazo, setPrazo] = useState<string>("todos");
+  const [exibir, setExibir] = useState<ExibirFiltro>("todas");
   const [localFiltroId, setLocalFiltroId] = useState<string>("todos");
   const [detail, setDetail] = useState<any | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -175,11 +191,11 @@ function MapaPage() {
   });
 
   const points = useMemo<MapPoint[]>(() => {
+    const ref = new Date();
     return (protocolos as any[])
       .filter(p => scopeEfetivo !== "vigilancia" || ehVigilancia(p))
-      .filter(p => status === "todos" || p.status === status)
+      .filter(p => passaFiltroExibir(p, exibir, ref))
       .filter(p => localFiltroId === "todos" || p.local_id === localFiltroId)
-      .filter(p => prazo === "todos" || (prazo === "atrasados") === (situacaoProtocolo(p as any).situacao === "vencido"))
       .map(p => ({
         id: p.id,
         lat: p.latitude as number,
@@ -202,15 +218,15 @@ function MapaPage() {
         local_id: p.local_id,
         mapDepartment: mapDepartmentOf(p.secretarias ?? {}),
       }));
-  }, [protocolos, status, prazo, localFiltroId, scopeEfetivo]);
+  }, [protocolos, exibir, localFiltroId, scopeEfetivo]);
 
   // Para popups dos locais: lista de protocolos por local_id (independe de coordenadas)
   const pointsParaLocais = useMemo<MapPoint[]>(() => {
+    const ref = new Date();
     return (protocolosTodos as any[])
       .filter(p => scopeEfetivo !== "vigilancia" || ehVigilancia(p))
-      .filter(p => status === "todos" || p.status === status)
+      .filter(p => passaFiltroExibir(p, exibir, ref))
       .filter(p => localFiltroId === "todos" || p.local_id === localFiltroId)
-      .filter(p => prazo === "todos" || (prazo === "atrasados") === (situacaoProtocolo(p as any).situacao === "vencido"))
       .map(p => ({
         id: p.id,
         lat: NaN,
@@ -226,7 +242,7 @@ function MapaPage() {
         data_conclusao: p.data_conclusao,
         data_prorrogacao: p.data_prorrogacao,
       }));
-  }, [protocolosTodos, status, prazo, localFiltroId, scopeEfetivo]);
+  }, [protocolosTodos, exibir, localFiltroId, scopeEfetivo]);
 
   const secretariaPoints = useMemo<SecretariaPoint[]>(() => {
     // Vigilância: sem marcador da secretaria SMS.
@@ -309,7 +325,7 @@ function MapaPage() {
       <MapDepartmentToggle
         value={scopeEfetivo}
         scopes={escoposPermitidos}
-        onChange={(value) => { setMapScope(value); setLocalFiltroId("todos"); setPrazo(value === "obras" ? "atrasados" : "todos"); }}
+        onChange={(value) => { setMapScope(value); setLocalFiltroId("todos"); setExibir(value === "obras" ? "atrasadas" : "todas"); }}
       />
 
       <Card>
@@ -317,28 +333,22 @@ function MapaPage() {
           <CardTitle className="text-base">Filtros</CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <div className="space-y-1.5">
-            <Label>Status</Label>
-            <Select value={status} onValueChange={setStatus}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todos">Todos</SelectItem>
-                <SelectItem value="aberto">Aberto</SelectItem>
-                <SelectItem value="em_andamento">Em andamento</SelectItem>
-                <SelectItem value="concluido">Concluído</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label>Prazo</Label>
-            <Select value={prazo} onValueChange={setPrazo}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todos">Todos</SelectItem>
-                <SelectItem value="atrasados">Somente atrasados</SelectItem>
-                <SelectItem value="no_prazo">Dentro do prazo</SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="space-y-1.5 md:col-span-2">
+            <Label>Exibir</Label>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Quais protocolos exibir no mapa">
+              {EXIBIR_OPCOES.map(({ value, label }) => (
+                <Button
+                  key={value}
+                  type="button"
+                  size="sm"
+                  variant={exibir === value ? "default" : "outline"}
+                  aria-pressed={exibir === value}
+                  onClick={() => setExibir(value)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
           </div>
           <div className="space-y-1.5">
             <Label>Unidade/local</Label>
