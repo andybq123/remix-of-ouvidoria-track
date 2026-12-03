@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapDepartmentOf, matchesMapDepartment, escoposMapaPermitidos, ehVigilancia, protocoloNoEscopoMapa, VIGILANCIA_LOCAL_ID } from "./map-departments";
+import { mapDepartmentOf, matchesMapDepartment, escoposMapaPermitidos, ehVigilancia, protocoloNoEscopoMapa, filtrarProtocolosMapa, VIGILANCIA_LOCAL_ID } from "./map-departments";
 
 describe("mapDepartmentOf", () => {
   it("identifica Saúde sem depender de acentos ou maiúsculas", () => {
@@ -111,5 +111,74 @@ describe("protocoloNoEscopoMapa", () => {
     expect(protocoloNoEscopoMapa(vigLocal, "obras")).toBe(true);
     expect(protocoloNoEscopoMapa(saude, "todos")).toBe(true);
     expect(protocoloNoEscopoMapa(saude, null)).toBe(false);
+  });
+});
+
+describe("filtrarProtocolosMapa", () => {
+  const SMS = "sms-id";
+  const SOSU = "sosu-id";
+  const sms = { nome: "SMS - SECRETARIA DE SAÚDE", sigla: "SMS" };
+  const sosu = { nome: "SOSU - Obras", sigla: "SOSU" };
+  const ref = new Date("2026-12-03T12:00:00");
+  const base = {
+    id: "x",
+    tipo: "ouvidoria",
+    data_abertura: "2026-11-10",
+    prorrogado: false,
+    status: "em_andamento",
+    data_conclusao: null,
+  } as const;
+  const vig = {
+    ...base,
+    local_id: VIGILANCIA_LOCAL_ID,
+    assunto: "Foco de dengue",
+    secretaria_id: SMS,
+    secretarias: sms,
+  };
+  const ubs = {
+    ...base,
+    local_id: "ubs-centro",
+    assunto: "Postos de saúde",
+    secretaria_id: SMS,
+    secretarias: sms,
+  };
+  const obrasAtrasada = {
+    ...base,
+    data_abertura: "2026-09-01",
+    local_id: null,
+    assunto: "Buraco",
+    secretaria_id: SOSU,
+    secretarias: sosu,
+  };
+  const obrasNoPrazo = {
+    ...base,
+    data_abertura: "2026-12-01",
+    local_id: null,
+    assunto: "Buraco",
+    secretaria_id: SOSU,
+    secretarias: sosu,
+  };
+
+  it("não esvazia o mapa da Vigilância: o filtro de secretaria não se aplica a ela (regressão #47)", () => {
+    // No mapa da Vigilância, mapSecretarias é [] de propósito (sem marcador
+    // da SMS) — o conjunto de ids chega vazio e a checagem de secretaria
+    // excluiria tudo. A Vigilância passa só pelo filtro de escopo.
+    expect(filtrarProtocolosMapa([vig], "vigilancia", new Set(), ref)).toEqual([vig]);
+    expect(filtrarProtocolosMapa([vig, ubs], "vigilancia", new Set(), ref)).toEqual([vig]);
+  });
+
+  it("exclui a Vigilância do mapa da Saúde (correção #47 mantida)", () => {
+    expect(filtrarProtocolosMapa([vig, ubs], "saude", new Set([SMS]), ref)).toEqual([ubs]);
+  });
+
+  it("exige a secretaria no conjunto nos demais escopos", () => {
+    expect(filtrarProtocolosMapa([ubs], "saude", new Set(), ref)).toEqual([]);
+    expect(filtrarProtocolosMapa([ubs], "saude", new Set([SMS]), ref)).toEqual([ubs]);
+  });
+
+  it("em Obras, só entram as atrasadas até a data de referência", () => {
+    expect(
+      filtrarProtocolosMapa([obrasAtrasada, obrasNoPrazo], "obras", new Set([SOSU]), ref),
+    ).toEqual([obrasAtrasada]);
   });
 });
