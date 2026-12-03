@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mapDepartmentOf, matchesMapDepartment, escoposMapaPermitidos } from "./map-departments";
+import { mapDepartmentOf, matchesMapDepartment, escoposMapaPermitidos, ehVigilancia, VIGILANCIA_LOCAL_ID } from "./map-departments";
 
 describe("mapDepartmentOf", () => {
   it("identifica Saúde sem depender de acentos ou maiúsculas", () => {
@@ -29,8 +29,8 @@ describe("mapDepartmentOf", () => {
 });
 
 describe("escoposMapaPermitidos", () => {
-  it("sem vínculo de área libera os dois mapas", () => {
-    expect(escoposMapaPermitidos([])).toEqual(["saude", "obras"]);
+  it("sem vínculo de área libera os três mapas", () => {
+    expect(escoposMapaPermitidos([])).toEqual(["saude", "obras", "vigilancia"]);
   });
 
   it("usuário da Saúde vê apenas o mapa da Saúde", () => {
@@ -50,6 +50,31 @@ describe("escoposMapaPermitidos", () => {
 
   it("usuário restrito a área sem mapa não vê nenhum", () => {
     expect(escoposMapaPermitidos([{ nome: "SEFAZ" }])).toEqual([]);
+  });
+});
+
+describe("ehVigilancia", () => {
+  it("aceita pelo local da Vigilância Sanitária, qualquer que seja o assunto", () => {
+    expect(ehVigilancia({ local_id: VIGILANCIA_LOCAL_ID, assunto: "Buraco" })).toBe(true);
+    expect(ehVigilancia({ local_id: "outro-local", assunto: "Buraco" })).toBe(false);
+  });
+
+  it("aceita pelos 4 assuntos da Vigilância, sem depender de acentos ou maiúsculas", () => {
+    expect(ehVigilancia({ assunto: "Condição sanitária irregular" })).toBe(true);
+    expect(ehVigilancia({ assunto: "FOCO DE DENGUE" })).toBe(true);
+    expect(ehVigilancia({ assunto: "Falta de Higiene" })).toBe(true);
+    expect(ehVigilancia({ assunto: "Infestacao / Proliferacao de animais ou pragas" })).toBe(true);
+  });
+
+  it("aceita o assunto mesmo prefixado com o número da ouvidoria", () => {
+    expect(ehVigilancia({ assunto: "Ouvidoria 4.161/2026: Foco de dengue" })).toBe(true);
+  });
+
+  it("rejeita assuntos de Saúde que não são da Vigilância", () => {
+    expect(ehVigilancia({ assunto: "Postos de Saúde" })).toBe(false);
+    expect(ehVigilancia({ assunto: "Falta de medicação" })).toBe(false);
+    expect(ehVigilancia({ assunto: null })).toBe(false);
+    expect(ehVigilancia({})).toBe(false);
   });
 });
 

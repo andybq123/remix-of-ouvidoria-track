@@ -1,9 +1,10 @@
-import { Building2, HeartPulse } from "lucide-react";
+import { Building2, HeartPulse, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { MapDepartment, MapDepartmentScope } from "@/lib/map-departments";
 
 const OPTIONS: { value: MapDepartmentScope; label: string; Icon: typeof HeartPulse }[] = [
   { value: "saude", label: "Saúde", Icon: HeartPulse },
+  { value: "vigilancia", label: "Vigilância", Icon: Search },
   { value: "obras", label: "Obras", Icon: Building2 },
 ];
 

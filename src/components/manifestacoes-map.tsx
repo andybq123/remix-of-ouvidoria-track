@@ -4,7 +4,7 @@ import "mapbox-gl/dist/mapbox-gl.css";
 import { createRoot, type Root } from "react-dom/client";
 import { MAPBOX_TOKEN, MAPBOX_STYLE } from "@/lib/mapbox";
 import type { MapDepartment } from "@/lib/map-departments";
-import { mapDepartmentOf } from "@/lib/map-departments";
+import { mapDepartmentOf, VIGILANCIA_LOCAL_ID } from "@/lib/map-departments";
 import { obterIconeSecretaria, SECRETARIA_ICONES } from "@/lib/secretaria-map-icons";
 import { resumoPrazoMapa, type ResumoPrazoMapa } from "@/lib/prazo";
 import { atualizarMapaQuandoPronto } from "@/lib/map-ready";
@@ -432,6 +432,11 @@ function ClusterPopup({
   );
 }
 
+/** Ícone do marcador de um local: a Vigilância Sanitária usa a lupa 🔍 no lugar do 🏥 da Saúde. */
+function iconeLocal(local: LocalPoint): string | null | undefined {
+  return local.id === VIGILANCIA_LOCAL_ID ? "vigilancia_sanitaria" : local.secretariaIcone;
+}
+
 export function ManifestacoesMap({
   points,
   height = 400,
@@ -441,6 +446,7 @@ export function ManifestacoesMap({
   locais = [],
   onMoveLocal,
   onMoveSecretaria,
+  pinosIndividuais = false,
 }: {
   points: MapPoint[];
   height?: number | string;
@@ -450,6 +456,8 @@ export function ManifestacoesMap({
   locais?: LocalPoint[];
   onMoveLocal?: (id: string, lat: number, lng: number) => Promise<boolean> | boolean | void;
   onMoveSecretaria?: (id: string, lat: number, lng: number) => Promise<boolean> | boolean | void;
+  /** Vigilância: todo protocolo com coordenadas ganha pino próprio na ocorrência, sem absorção pela unidade. */
+  pinosIndividuais?: boolean;
 }) {
   const valid = useMemo(
     () => points.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lng)),
@@ -468,15 +476,17 @@ export function ManifestacoesMap({
     [valid],
   );
   const protocolosIndividuais = useMemo(
-    () => [...validProtocolosObras, ...coberturaSaudeMapa(points, validLocais).individuais],
-    [validProtocolosObras, points, validLocais],
+    () => pinosIndividuais
+      ? valid
+      : [...validProtocolosObras, ...coberturaSaudeMapa(points, validLocais).individuais],
+    [pinosIndividuais, valid, validProtocolosObras, points, validLocais],
   );
   // Group health units that share the same (rounded) coordinates so they become a cluster
   const localGroups = useMemo(() => {
     const map = new Map<string, LocalPoint[]>();
     validLocais.forEach(l => {
       const department = l.mapDepartment ?? mapDepartmentOf({ nome: l.secretaria });
-      const icon = obterIconeSecretaria(l.secretariaIcone, department);
+      const icon = obterIconeSecretaria(iconeLocal(l), department);
       const key = `${l.lat.toFixed(5)},${l.lng.toFixed(5)},${department},${icon.key}`;
       const arr = map.get(key) ?? [];
       arr.push(l);
@@ -600,9 +610,9 @@ export function ManifestacoesMap({
           const worksIcon = (group[0].mapDepartment ?? mapDepartmentOf({ nome: group[0].secretaria })) === "obras";
           const el = document.createElement("div");
           el.innerHTML = worksIcon
-            ? obrasPinSvg(group[0].secretariaIcone, group.length)
-            : clusterSvg(group.length, totalProtos, group[0].secretariaIcone);
-          el.setAttribute("aria-label", `Grupo de ${group.length} locais · ${obterIconeSecretaria(group[0].secretariaIcone, group[0].mapDepartment ?? mapDepartmentOf({ nome: group[0].secretaria })).label}`);
+            ? obrasPinSvg(iconeLocal(group[0]), group.length)
+            : clusterSvg(group.length, totalProtos, iconeLocal(group[0]));
+          el.setAttribute("aria-label", `Grupo de ${group.length} locais · ${obterIconeSecretaria(iconeLocal(group[0]), group[0].mapDepartment ?? mapDepartmentOf({ nome: group[0].secretaria })).label}`);
           el.style.cursor = "pointer";
           const popupNode = document.createElement("div");
           const root = createRoot(popupNode);
@@ -628,9 +638,9 @@ export function ManifestacoesMap({
         const count = lista.length;
         const isWorksLocal = (l.mapDepartment ?? mapDepartmentOf({ nome: l.secretaria })) === "obras";
         const el = document.createElement("div");
-        el.innerHTML = isWorksLocal ? obrasPinSvg(l.secretariaIcone, count) : localSvg(count, l.secretariaIcone);
+        el.innerHTML = isWorksLocal ? obrasPinSvg(iconeLocal(l), count) : localSvg(count, iconeLocal(l));
         el.style.cursor = onMoveLocalRef.current ? "grab" : "pointer";
-        el.setAttribute("aria-label", `Local ${l.nome} · ${obterIconeSecretaria(l.secretariaIcone, l.mapDepartment ?? mapDepartmentOf({ nome: l.secretaria })).label}`);
+        el.setAttribute("aria-label", `Local ${l.nome} · ${obterIconeSecretaria(iconeLocal(l), l.mapDepartment ?? mapDepartmentOf({ nome: l.secretaria })).label}`);
         el.title = onMoveLocalRef.current ? "Arraste para reposicionar" : l.nome;
         const popupNode = document.createElement("div");
         const root = createRoot(popupNode);
@@ -658,11 +668,12 @@ export function ManifestacoesMap({
       });
 
       // Saúde sem unidade visível também recebe pino próprio, sem duplicar os totais das unidades.
+      // Vigilância (pinosIndividuais): todo protocolo com coordenadas ganha pino na ocorrência.
       protocolosIndividuais.forEach((point) => {
         const el = document.createElement("div");
         el.innerHTML = point.mapDepartment === "obras" ? obrasPinSvg(point.secretariaIcone) : pinSvg(point.categoria);
         el.style.cursor = "pointer";
-        el.setAttribute("aria-label", `${point.mapDepartment === "obras" ? "Obras" : "Saúde"} · protocolo ${point.numero}`);
+        el.setAttribute("aria-label", `${point.mapDepartment === "obras" ? "Obras" : pinosIndividuais ? "Vigilância" : "Saúde"} · protocolo ${point.numero}`);
         const popupNode = document.createElement("div");
         const root = createRoot(popupNode);
         root.render(<ProtocolMapPopup point={point} onOpen={(id) => onOpenRef.current?.(id)} />);
@@ -687,7 +698,7 @@ export function ManifestacoesMap({
     };
 
     return atualizarMapaQuandoPronto(map, apply);
-  }, [valid, validSecs, validLocais, protocolosIndividuais, localGroups, protocolosPorLocal]);
+  }, [valid, validSecs, validLocais, protocolosIndividuais, localGroups, protocolosPorLocal, pinosIndividuais]);
 
   return (
     <div

@@ -48,8 +48,8 @@ import { format, startOfMonth, subMonths, differenceInDays } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { useRealtimeSync } from "@/hooks/realtime-sync-context";
 import { MapDepartmentToggle } from "@/components/map-department-toggle";
-import { mapDepartmentOf, matchesMapDepartment, type MapDepartmentScope } from "@/lib/map-departments";
-import { coberturaSaudeMapa } from "@/lib/map-health-coverage";
+import { mapDepartmentOf, matchesMapDepartment, ehVigilancia, VIGILANCIA_LOCAL_ID, type MapDepartmentScope } from "@/lib/map-departments";
+import { coberturaSaudeMapa, coberturaVigilanciaMapa } from "@/lib/map-health-coverage";
 
 const DASHBOARD_COLUNAS =
   "id, numero, numero_esic, tipo, categoria, assunto, status, secretaria_id, local_id, solicitante, endereco, latitude, longitude, data_abertura, data_conclusao, data_prorrogacao, prorrogado, created_at, triagem_concluida_em, triagem_pendente, resolucao, origem, sigilo, responsavel_id, secretarias(nome, sigla, icone), locais(nome), secretaria_responsaveis(nome)";
@@ -191,21 +191,28 @@ function Dashboard() {
     () => (mes === "all" ? allEnriched : allEnriched.filter(p => isInMonth(p.data_abertura, mes))),
     [allEnriched, mes],
   );
+  // Vigilância: sem marcador da secretaria SMS — só o local da Vigilância.
   const mapSecretarias = useMemo(
-    () => (secretarias as any[]).filter((s) => mapDepartmentOf(s) !== null && matchesMapDepartment(s, mapScope)),
+    () => mapScope === "vigilancia"
+      ? []
+      : (secretarias as any[]).filter((s) => mapDepartmentOf(s) !== null && matchesMapDepartment(s, mapScope)),
     [secretarias, mapScope],
   );
   const mapDepartmentIds = useMemo(
     () => new Set(mapSecretarias.map((s: any) => s.id)),
     [mapSecretarias],
   );
+  // Vigilância: só o local da Vigilância Sanitária (os demais locais da Saúde ficam fora).
   const mapLocais = useMemo(
-    () => (locaisComCoord as any[]).filter((l) => mapDepartmentIds.has(l.secretaria_id)),
-    [locaisComCoord, mapDepartmentIds],
+    () => (locaisComCoord as any[]).filter((l) =>
+      mapScope === "vigilancia" ? l.id === VIGILANCIA_LOCAL_ID : mapDepartmentIds.has(l.secretaria_id)),
+    [locaisComCoord, mapDepartmentIds, mapScope],
   );
   const mapProtocolos = useMemo(
     // Obras: todas as atrasadas, de qualquer mês (atrasos são antigos por definição).
+    // Vigilância: local da Vigilância ou um dos 4 assuntos, no mês selecionado, todos os status.
     () => (mapScope === "obras" ? allEnriched : filtrados).filter((p: any) => {
+      if (mapScope === "vigilancia") return ehVigilancia(p);
       if (!mapDepartmentIds.has(p.secretaria_id)) return false;
       if (mapDepartmentOf(p.secretarias ?? {}) === "obras") {
         return p._s?.situacao === "vencido";
@@ -227,6 +234,15 @@ function Dashboard() {
       mapDepartment: mapDepartmentOf(p.secretarias ?? {}),
     })), mapLocais),
     [mapProtocolos, localCoordById, mapLocais],
+  );
+  // Vigilância: sem absorção pela unidade — só as coordenadas próprias contam como localizada.
+  const coberturaVigilancia = useMemo(
+    () => coberturaVigilanciaMapa(mapProtocolos.map(p => ({
+      id: p.id,
+      lat: p.latitude ?? NaN,
+      lng: p.longitude ?? NaN,
+    }))),
+    [mapProtocolos],
   );
   const obrasSemCoord = useMemo(
     () => mapProtocolos.filter((p: any) =>
@@ -969,7 +985,7 @@ function Dashboard() {
       <Card>
         <CardHeader className="pb-2 flex flex-col gap-3 md:flex-row md:items-center md:justify-between space-y-0">
           <CardTitle className="text-base flex items-center gap-2">
-            <MapPin className="h-4 w-4 text-primary" /> Mapa de Manifestações
+            <MapPin className="h-4 w-4 text-primary" /> {mapScope === "vigilancia" ? "Mapa da Vigilância Sanitária" : "Mapa de Manifestações"}
           </CardTitle>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between md:justify-end">
             <MapDepartmentToggle value={mapScope} onChange={setMapScope} />
@@ -981,6 +997,7 @@ function Dashboard() {
         <CardContent>
           <ManifestacoesMap
             height={420}
+            pinosIndividuais={mapScope === "vigilancia"}
             secretarias={mapSecretarias
               .filter((s) => s.latitude != null && s.longitude != null)
               .map<SecretariaPoint>((s) => ({
@@ -1003,8 +1020,10 @@ function Dashboard() {
             points={mapProtocolos
               .map((p: any) => ({
                 id: p.id,
-                lat: p.latitude ?? localCoordById.get(p.local_id)?.lat ?? NaN,
-                lng: p.longitude ?? localCoordById.get(p.local_id)?.lng ?? NaN,
+                // Vigilância: só as coordenadas próprias viram pino; sem elas, o protocolo
+                // fica só na lista da unidade (nunca no ponto da unidade).
+                lat: mapScope === "vigilancia" ? (p.latitude ?? NaN) : (p.latitude ?? localCoordById.get(p.local_id)?.lat ?? NaN),
+                lng: mapScope === "vigilancia" ? (p.longitude ?? NaN) : (p.longitude ?? localCoordById.get(p.local_id)?.lng ?? NaN),
                 numero: p.numero,
                 numero_esic: p.numero_esic,
                 assunto: p.assunto,
@@ -1038,7 +1057,21 @@ function Dashboard() {
               )}
             </div>
           )}
-          {mapScope !== "saude" && (
+          {mapScope === "vigilancia" && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>Vigilância · {mes === "all" ? "Todos os meses" : formatMonthLabel(mes)} · <strong>{mapProtocolos.length}</strong> ouvidoria(s)</span>
+              <span>· <strong>{coberturaVigilancia.individuais.length}</strong> localizada(s)</span>
+              {coberturaVigilancia.semLocalizacao.length > 0 && (
+                <Button variant="link" size="sm" className="h-auto px-0 py-0 text-xs" onClick={() => {
+                  const ids = new Set(coberturaVigilancia.semLocalizacao.map(p => p.id));
+                  openDrill("Vigilância — sem localização", p => ids.has(p.id));
+                }}>
+                  {coberturaVigilancia.semLocalizacao.length} sem localização
+                </Button>
+              )}
+            </div>
+          )}
+          {mapScope === "obras" && (
             <p className="text-xs text-muted-foreground mt-2">
               Mostrando <strong>{mapProtocolos.length}</strong> ouvidoria(s) de Obras <strong>atrasadas</strong> (todos os meses).
               {obrasSemCoord > 0 && (

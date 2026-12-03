@@ -14,6 +14,7 @@ export const SECRETARIA_ICONES: Record<string, { emoji: string; label: string }>
   fazenda: { emoji: "💰", label: "Fazenda" },
   turismo: { emoji: "🧳", label: "Turismo" },
   administracao: { emoji: "🏛️", label: "Administração" },
+  vigilancia_sanitaria: { emoji: "🔍", label: "Vigilância Sanitária" },
 };
 
 export function isCustomMapEmoji(value: string): boolean {
