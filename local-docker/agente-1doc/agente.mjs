@@ -2,7 +2,8 @@
 // com a configuração salva no sistema e confere baixa/arquivamento de cada ouvidoria.
 import { chromium } from "playwright";
 import { webcrypto as wc } from "node:crypto";
-import { analisarTexto1doc, atualizacaoProtocolo, precisaIA, validarRespostaIA, somenteCamposAgente, paginaDaOuvidoria, assuntoDoCatalogo } from "./parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, precisaIA, validarRespostaIA, somenteCamposAgente, assuntoDoCatalogo } from "./parse.mjs";
+import { login, lerPaginaOuvidoria } from "./sessao.mjs";
 import { resultadoConferencia } from "./resultado.mjs";
 import { limparUrl, resolverRastreio1doc } from "./url.mjs";
 
@@ -81,26 +82,6 @@ async function chamarIA(texto) {
   return null;
 }
 
-async function visivel(page, sels) {
-  for (const s of sels) { const l = page.locator(s).first(); try { if (await l.count() && await l.isVisible()) return s; } catch {} }
-  return null;
-}
-
-async function login(page, cfg) {
-  await page.goto(cfg.url_login, { waitUntil: "domcontentloaded", timeout: 45000 });
-  await page.waitForTimeout(1200);
-  const u = await visivel(page, ['input[name="usuario"]', 'input[name="login"]', 'input[name="email"]', 'input[type="email"]', 'input[type="text"]']);
-  const p = await visivel(page, ['input[name="senha"]', 'input[name="password"]', 'input[type="password"]']);
-  if (!u || !p) return true; // já logado
-  await page.fill(u, cfg.usuario);
-  await page.fill(p, cfg.senha);
-  const b = await visivel(page, ['button[type="submit"]', 'input[type="submit"]', 'button:has-text("Entrar")', 'button:has-text("Acessar")']);
-  if (b) await page.click(b); else await page.keyboard.press("Enter");
-  await page.waitForLoadState("domcontentloaded");
-  await page.waitForTimeout(2500);
-  return !(await visivel(page, ['input[type="password"]']));
-}
-
 async function processar(job) {
   log(`job ${job.id} (${job.tipo}, ${job.total})`);
   await patch("onedoc_jobs", `id=eq.${job.id}`, { status: "executando", iniciado_em: new Date().toISOString() });
@@ -131,12 +112,9 @@ async function processar(job) {
         try {
           const url = limparUrl(p.url) || await resolverRastreio1doc(p.url).catch(() => null);
           if (!url) throw new Error(p.url?.trim() ? "formato do link não reconhecido ou destino fora do 1Doc; nada foi alterado" : "ouvidoria sem link do 1Doc cadastrado; nada foi alterado");
-          await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
-          await page.waitForTimeout(1800);
-          if (await visivel(page, ['input[type="password"]'])) { await login(page, cfg); await page.goto(url, { waitUntil: "domcontentloaded" }); await page.waitForTimeout(1800); }
-          const texto = await page.evaluate(() => document.body.innerText || "");
-          // Link quebrado ou de outra ouvidoria: não grava nada neste protocolo.
-          if (!paginaDaOuvidoria(texto, p.numero)) throw new Error("link do 1Doc quebrado ou de outra ouvidoria; nada foi alterado");
+          // Lê a página com re-login + uma repetição quando a sessão cai;
+          // erro de sessão é distinto do erro de link (ver sessao.mjs).
+          const texto = await lerPaginaOuvidoria(page, cfg, url, p.numero);
           const a = analisarTexto1doc(texto);
           let fonte = "regra";
           if (precisaIA(texto, a, p)) {
