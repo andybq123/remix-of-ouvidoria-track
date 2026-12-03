@@ -54,16 +54,24 @@ export function matchesMapDepartment(
 
 /**
  * Protocolo da Vigilância Sanitária: tem o local da Vigilância ou um dos
- * assuntos da Vigilância. O filtro por assunto cobre o legado (protocolos
+ * assuntos da Vigilância E é da Saúde (SMS). A perna por assunto só vale
+ * para a Saúde: a triagem pode legitimamente colocar um protocolo com
+ * assunto da Vigilância em outra secretaria (foco central da reclamação
+ * quando o 1Doc encaminha para 2+ setores), e o assunto não pode puxá-lo
+ * para o mapa da Vigilância. O filtro por assunto cobre o legado (protocolos
  * sem local) e a transição; a longo prazo basta o local_id.
  * Usa "contém" porque o assunto pode vir prefixado (ex.: "Ouvidoria
  * 4.161/2026: Foco de dengue") ou com pequenas variações de grafia.
+ * A perna por local não olha a secretaria: o local da Vigilância só
+ * existe dentro da SMS.
  */
 export function ehVigilancia(protocolo: {
   local_id?: string | null;
   assunto?: string | null;
+  secretarias?: MapDepartmentRecord | null;
 }): boolean {
   if (protocolo.local_id === VIGILANCIA_LOCAL_ID) return true;
+  if (mapDepartmentOf(protocolo.secretarias ?? {}) !== "saude") return false;
   const assunto = normalize(protocolo.assunto);
   if (!assunto) return false;
   return ASSUNTOS_VIGILANCIA.some((a) => assunto.includes(normalize(a)));
@@ -72,14 +80,20 @@ export function ehVigilancia(protocolo: {
 /**
  * O protocolo pertence ao mapa do escopo? A Vigilância Sanitária tem mapa
  * próprio: no mapa da Saúde ela não aparece (nem por local nem por
- * assunto) e no mapa da Vigilância só entram os protocolos dela. Nos
- * demais escopos ("obras", "todos") este filtro não exclui nada — a
- * secretaria da Vigilância (SMS) não está nos ids do escopo, então ela
- * não vaza por lá. Sem escopo (null), nada é visível. As demais regras de
- * cada página (secretaria, só atrasadas em Obras) continuam onde estão.
+ * assunto) e no mapa da Vigilância só entram os protocolos dela — pelo
+ * local da Vigilância ou, quando é da Saúde, por um dos assuntos da
+ * Vigilância. Nos demais escopos ("obras", "todos") este filtro não
+ * exclui nada — a secretaria da Vigilância (SMS) não está nos ids do
+ * escopo, então ela não vaza por lá. Sem escopo (null), nada é visível.
+ * As demais regras de cada página (secretaria, só atrasadas em Obras)
+ * continuam onde estão.
  */
 export function protocoloNoEscopoMapa(
-  protocolo: { local_id?: string | null; assunto?: string | null },
+  protocolo: {
+    local_id?: string | null;
+    assunto?: string | null;
+    secretarias?: MapDepartmentRecord | null;
+  },
   scope: MapDepartmentScope | null,
 ): boolean {
   if (scope === null) return false;

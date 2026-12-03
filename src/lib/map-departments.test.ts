@@ -54,25 +54,46 @@ describe("escoposMapaPermitidos", () => {
 });
 
 describe("ehVigilancia", () => {
-  it("aceita pelo local da Vigilância Sanitária, qualquer que seja o assunto", () => {
+  const sms = { nome: "SMS - SECRETARIA DE SAÚDE", sigla: "SMS" };
+  const sosu = { nome: "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS", sigla: "SOSU" };
+  const fundema = { nome: "FUNDEMA - FUNDAÇÃO MUNICIPAL DO MEIO AMBIENTE", sigla: "FUNDEMA" };
+
+  it("aceita pelo local da Vigilância Sanitária, qualquer que seja o assunto ou a secretaria", () => {
     expect(ehVigilancia({ local_id: VIGILANCIA_LOCAL_ID, assunto: "Buraco" })).toBe(true);
+    expect(
+      ehVigilancia({ local_id: VIGILANCIA_LOCAL_ID, assunto: "Buraco", secretarias: sosu }),
+    ).toBe(true);
     expect(ehVigilancia({ local_id: "outro-local", assunto: "Buraco" })).toBe(false);
   });
 
-  it("aceita pelos 4 assuntos da Vigilância, sem depender de acentos ou maiúsculas", () => {
-    expect(ehVigilancia({ assunto: "Condição sanitária irregular" })).toBe(true);
-    expect(ehVigilancia({ assunto: "FOCO DE DENGUE" })).toBe(true);
-    expect(ehVigilancia({ assunto: "Falta de Higiene" })).toBe(true);
-    expect(ehVigilancia({ assunto: "Infestacao / Proliferacao de animais ou pragas" })).toBe(true);
+  it("aceita pelos 4 assuntos da Vigilância quando é da Saúde, sem depender de acentos ou maiúsculas", () => {
+    expect(ehVigilancia({ assunto: "Condição sanitária irregular", secretarias: sms })).toBe(true);
+    expect(ehVigilancia({ assunto: "FOCO DE DENGUE", secretarias: sms })).toBe(true);
+    expect(ehVigilancia({ assunto: "Falta de Higiene", secretarias: sms })).toBe(true);
+    expect(
+      ehVigilancia({ assunto: "Infestacao / Proliferacao de animais ou pragas", secretarias: sms }),
+    ).toBe(true);
   });
 
   it("aceita o assunto mesmo prefixado com o número da ouvidoria", () => {
-    expect(ehVigilancia({ assunto: "Ouvidoria 4.161/2026: Foco de dengue" })).toBe(true);
+    expect(ehVigilancia({ assunto: "Ouvidoria 4.161/2026: Foco de dengue", secretarias: sms })).toBe(
+      true,
+    );
+  });
+
+  it("rejeita o assunto da Vigilância quando a triagem colocou o protocolo em outra secretaria", () => {
+    // 3.193/2026, 602/2026 e 681/2026 têm assunto da Vigilância mas são da
+    // SOSU (foco central da reclamação) — não podem ir para o mapa da Vigilância.
+    expect(ehVigilancia({ assunto: "Condição sanitária irregular", secretarias: sosu })).toBe(
+      false,
+    );
+    expect(ehVigilancia({ assunto: "Falta de Higiene", secretarias: fundema })).toBe(false);
+    expect(ehVigilancia({ assunto: "Foco de dengue" })).toBe(false);
   });
 
   it("rejeita assuntos de Saúde que não são da Vigilância", () => {
-    expect(ehVigilancia({ assunto: "Postos de Saúde" })).toBe(false);
-    expect(ehVigilancia({ assunto: "Falta de medicação" })).toBe(false);
+    expect(ehVigilancia({ assunto: "Postos de Saúde", secretarias: sms })).toBe(false);
+    expect(ehVigilancia({ assunto: "Falta de medicação", secretarias: sms })).toBe(false);
     expect(ehVigilancia({ assunto: null })).toBe(false);
     expect(ehVigilancia({})).toBe(false);
   });
@@ -88,8 +109,11 @@ describe("somenteSaude", () => {
 });
 
 describe("protocoloNoEscopoMapa", () => {
+  const sms = { nome: "SMS - SECRETARIA DE SAÚDE", sigla: "SMS" };
+  const sosu = { nome: "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS", sigla: "SOSU" };
   const vigLocal = { local_id: VIGILANCIA_LOCAL_ID, assunto: "Qualquer assunto" };
-  const vigAssunto = { local_id: "outro-local", assunto: "Foco de dengue" };
+  const vigAssunto = { local_id: "outro-local", assunto: "Foco de dengue", secretarias: sms };
+  const vigAssuntoSosu = { local_id: "sosu-obras", assunto: "Foco de dengue", secretarias: sosu };
   const saude = { local_id: "ubs-centro", assunto: "Postos de saúde" };
 
   it("não mostra a Vigilância no mapa da Saúde, nem por local nem por assunto", () => {
@@ -100,6 +124,13 @@ describe("protocoloNoEscopoMapa", () => {
   it("mostra a Vigilância só no mapa da Vigilância", () => {
     expect(protocoloNoEscopoMapa(vigLocal, "vigilancia")).toBe(true);
     expect(protocoloNoEscopoMapa(vigAssunto, "vigilancia")).toBe(true);
+  });
+
+  it("não puxa para o mapa da Vigilância o assunto da Vigilância triado para outra secretaria", () => {
+    expect(protocoloNoEscopoMapa(vigAssuntoSosu, "vigilancia")).toBe(false);
+    // No escopo Saúde ele passa neste filtro (não é Vigilância), mas o filtro
+    // de secretaria da página barra a SOSU — ele não aparece no mapa da Saúde.
+    expect(protocoloNoEscopoMapa(vigAssuntoSosu, "saude")).toBe(true);
   });
 
   it("mostra a Saúde comum no mapa da Saúde e fora do mapa da Vigilância", () => {
@@ -159,12 +190,26 @@ describe("filtrarProtocolosMapa", () => {
     secretarias: sosu,
   };
 
+  const vigSosu = {
+    ...base,
+    local_id: "sosu-obras",
+    assunto: "Condição sanitária irregular",
+    secretaria_id: SOSU,
+    secretarias: sosu,
+  };
+
   it("não esvazia o mapa da Vigilância: o filtro de secretaria não se aplica a ela (regressão #47)", () => {
     // No mapa da Vigilância, mapSecretarias é [] de propósito (sem marcador
     // da SMS) — o conjunto de ids chega vazio e a checagem de secretaria
     // excluiria tudo. A Vigilância passa só pelo filtro de escopo.
     expect(filtrarProtocolosMapa([vig], "vigilancia", new Set(), ref)).toEqual([vig]);
     expect(filtrarProtocolosMapa([vig, ubs], "vigilancia", new Set(), ref)).toEqual([vig]);
+  });
+
+  it("não puxa para o mapa da Vigilância o assunto da Vigilância triado para a SOSU", () => {
+    // 3.193/2026, 602/2026 e 681/2026: assunto da Vigilância, secretaria SOSU.
+    expect(filtrarProtocolosMapa([vigSosu], "vigilancia", new Set(), ref)).toEqual([]);
+    expect(filtrarProtocolosMapa([vig, vigSosu], "vigilancia", new Set(), ref)).toEqual([vig]);
   });
 
   it("exclui a Vigilância do mapa da Saúde (correção #47 mantida)", () => {
