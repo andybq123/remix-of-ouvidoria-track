@@ -7,6 +7,16 @@ import { paginaDaOuvidoria } from "./parse.mjs";
 export const ERRO_SESSAO = "sessão do 1Doc expirada e re-login falhou; nada foi alterado";
 export const ERRO_LINK = "link do 1Doc quebrado ou de outra ouvidoria; nada foi alterado";
 
+// Espera de cada passo do login (formulário e confirmação pós-submit).
+// O 1Doc carrega o conteúdo via JS e a página de login pode vir vazia no
+// domcontentloaded (innerText len=0 no probe); o primeiro login a frio
+// medido ao vivo levou 31,7s — acima dos 15s anteriores, o que estourou
+// o re-login 6 vezes no job das 14:21–14:24 de 2026-12-03. 45s cobre um
+// login a frio lento com folga, sem travar o job: senha errada continua
+// falhando rápido (o texto "Senha, e-mail inválido" encerra a espera) e
+// só a página em branco custa os 45s por tentativa.
+export const ESPERA_LOGIN_MS = 45000;
+
 const log = (...a) => console.log(`[agente-1doc ${new Date().toLocaleTimeString("pt-BR")}]`, ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -18,6 +28,39 @@ const RE_LOGIN_URL = /pg=o(%2F|\/)login/i;
 async function visivel(page, sels) {
   for (const s of sels) { const l = page.locator(s).first(); try { if (await l.count() && await l.isVisible()) return s; } catch {} }
   return null;
+}
+
+/** Detecta captcha/reCAPTCHA na página atual (URL ou conteúdo). */
+async function temCaptcha(page) {
+  try { if (/recaptcha|captcha/i.test(page.url())) return true; } catch {}
+  try {
+    return await page.evaluate(() => {
+      const t = (document.body?.innerText || "").toLowerCase();
+      if (t.includes("captcha")) return true;
+      return Boolean(document.querySelector('iframe[src*="recaptcha"], iframe[src*="captcha"], .g-recaptcha, [class*="captcha"]'));
+    });
+  } catch { return false; }
+}
+
+/**
+ * Diagnóstico curto do estado da página de login para o log do agente:
+ * qual passo falhou, URL, formulário visível, Inbox, erro de senha,
+ * captcha e tamanho do texto (0 = página em branco/lenta). Nunca inclui
+ * valores de campos nem credenciais — só presença/visibilidade.
+ */
+async function diagnosticoLogin(page, passo) {
+  let url = "", formUsuario = false, formSenha = false, inbox = false, erroSenha = false, captcha = false, textoLen = 0;
+  try { url = page.url(); } catch {}
+  try { formUsuario = Boolean(await visivel(page, SEL_USUARIO)); } catch {}
+  try { formSenha = Boolean(await visivel(page, SEL_SENHA)); } catch {}
+  try { captcha = await temCaptcha(page); } catch {}
+  try {
+    const t = await page.evaluate(() => document.body?.innerText || "");
+    textoLen = t.length;
+    inbox = t.includes("Inbox");
+    erroSenha = t.includes("Senha, e-mail inválido");
+  } catch {}
+  return `passo=${passo} url=${url} formUsuario=${formUsuario} formSenha=${formSenha} inbox=${inbox} erroSenha=${erroSenha} captcha=${captcha} textoLen=${textoLen}`;
 }
 
 /**
@@ -49,12 +92,18 @@ export async function login(page, cfg) {
       const u = document.querySelector('input[name="usuario"], input[name="login"], input[name="email"], input[type="email"], input[type="text"]');
       const p = document.querySelector('input[name="senha"], input[name="password"], input[type="password"]');
       return Boolean((u && p) || document.body.innerText.includes("Inbox"));
-    }, null, { timeout: 15000 });
+    }, null, { timeout: ESPERA_LOGIN_MS });
   } catch { /* cai nas checagens abaixo */ }
   if (await sessaoAtiva(page)) return true; // já logado
   const u = await visivel(page, SEL_USUARIO);
   const p = await visivel(page, SEL_SENHA);
-  if (!u || !p) return false; // nem formulário nem sessão: não dá para logar
+  if (!u || !p) {
+    // Nem formulário nem sessão: não dá para logar. O log leva o motivo
+    // exato (ex.: página em branco com textoLen=0) para o próximo
+    // episódio ser diagnosticável sem probe manual.
+    log(`login falhou: sem formulário visível — ${await diagnosticoLogin(page, "form")}`);
+    return false;
+  }
   await page.fill(u, cfg.usuario);
   await page.fill(p, cfg.senha);
   const b = await visivel(page, SEL_SUBMIT);
@@ -69,9 +118,11 @@ export async function login(page, cfg) {
       const t = document.body.innerText || "";
       if (t.includes("Senha, e-mail inválido")) return "erro";
       return !/pg=o(%2F|\/)login/i.test(location.href) && t.includes("Inbox") ? "ok" : "";
-    }, null, { timeout: 15000 });
+    }, null, { timeout: ESPERA_LOGIN_MS });
   } catch { /* cai na checagem abaixo */ }
-  return sessaoAtiva(page);
+  if (await sessaoAtiva(page)) return true;
+  log(`login falhou: sem confirmação de sessão após submit — ${await diagnosticoLogin(page, "confirmacao")}`);
+  return false;
 }
 
 /**

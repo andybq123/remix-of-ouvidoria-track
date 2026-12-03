@@ -1,6 +1,15 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { login, sessaoAtiva, garantirSessao, lerPaginaOuvidoria, ERRO_SESSAO, ERRO_LINK } from "../../local-docker/agente-1doc/sessao.mjs";
+import { login, sessaoAtiva, garantirSessao, lerPaginaOuvidoria, ERRO_SESSAO, ERRO_LINK, ESPERA_LOGIN_MS } from "../../local-docker/agente-1doc/sessao.mjs";
+
+/** Captura as linhas de console.log do agente durante o teste. */
+function capturarLog() {
+  const linhas: string[] = [];
+  const spy = vi.spyOn(console, "log").mockImplementation((...a: any[]) => {
+    linhas.push(a.map((x) => String(x)).join(" "));
+  });
+  return { linhas, restaurar: () => spy.mockRestore() };
+}
 
 const URL_LOGIN = "https://brusque.1doc.com.br/b.php?s=brusque&pg=o%2Flogin&erro=t";
 const URL_CENTRAL = "https://brusque.1doc.com.br/?pg=central/acoes";
@@ -144,6 +153,44 @@ describe("sessão do 1Doc (login frágil)", () => {
     // nem formulário, nem Inbox — login() não pode retornar true.
     page._modoBranco();
     expect(await login(page, CFG)).toBe(false);
+  });
+
+  it("login com senha errada registra o motivo exato no log (erroSenha, sem captcha)", async () => {
+    const page = paginaFalsa(CFG);
+    const cfgErrada = { ...CFG, senha: "senha-errada" };
+    const { linhas, restaurar } = capturarLog();
+    try {
+      expect(await login(page, cfgErrada)).toBe(false);
+    } finally { restaurar(); }
+    const falha = linhas.find((l) => l.includes("login falhou"));
+    expect(falha).toBeDefined();
+    expect(falha).toContain("passo=confirmacao");
+    expect(falha).toContain("erroSenha=true");
+    expect(falha).toContain("captcha=false");
+    // O log nunca leva credencial nem valor de campo.
+    expect(falha).not.toContain("senha-errada");
+    expect(falha).not.toContain("anderson@brusque.sc.gov.br");
+  });
+
+  it("login sem formulário registra página em branco no log (textoLen=0)", async () => {
+    const page = paginaFalsa(CFG);
+    page._modoBranco();
+    const { linhas, restaurar } = capturarLog();
+    try {
+      expect(await login(page, CFG)).toBe(false);
+    } finally { restaurar(); }
+    const falha = linhas.find((l) => l.includes("login falhou"));
+    expect(falha).toBeDefined();
+    expect(falha).toContain("passo=form");
+    expect(falha).toContain("formUsuario=false");
+    expect(falha).toContain("formSenha=false");
+    expect(falha).toContain("textoLen=0");
+  });
+
+  it("ESPERA_LOGIN_MS comporta um login a frio lento (31,7s medidos ao vivo)", () => {
+    // Job das 14:21–14:24 de 2026-12-03: o 1º login a frio levou 31,7s e
+    // estourou os 15s antigos 6 vezes. 45s cobre com folga sem travar o job.
+    expect(ESPERA_LOGIN_MS).toBe(45000);
   });
 
   it("sessaoAtiva exige URL fora do login e o menu Inbox", async () => {
