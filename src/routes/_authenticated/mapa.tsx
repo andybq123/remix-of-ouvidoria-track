@@ -8,12 +8,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { ManifestacoesMap, type MapPoint, type SecretariaPoint, type LocalPoint } from "@/components/manifestacoes-map";
-import { Plus, HeartPulse } from "lucide-react";
+import { Plus, HeartPulse, Search } from "lucide-react";
 import { ProtocoloDetailDialog } from "@/components/protocolo-detail-dialog";
 import { toast } from "sonner";
 import { MapPointPicker } from "@/components/map-point-picker";
 import { categoriaDoProtocolo, situacaoProtocolo } from "@/lib/prazo";
-import { escoposMapaPermitidos, mapDepartmentOf, matchesMapDepartment, type MapDepartmentScope } from "@/lib/map-departments";
+import { escoposMapaPermitidos, mapDepartmentOf, matchesMapDepartment, ehVigilancia, VIGILANCIA_LOCAL_ID, type MapDepartmentScope } from "@/lib/map-departments";
 import { MapDepartmentToggle } from "@/components/map-department-toggle";
 import {
   AlertDialog,
@@ -28,10 +28,10 @@ import {
 
 export const Route = createFileRoute("/_authenticated/mapa")({
   head: () => ({ meta: [
-    { title: "Mapa de Saúde e Obras | OuviDesk" },
-    { name: "description", content: "Locais e protocolos de Saúde e Obras em Brusque." },
-    { property: "og:title", content: "Mapa de Saúde e Obras | OuviDesk" },
-    { property: "og:description", content: "Locais e protocolos de Saúde e Obras em Brusque." },
+    { title: "Mapa de Saúde, Vigilância e Obras | OuviDesk" },
+    { name: "description", content: "Locais e protocolos de Saúde, Vigilância Sanitária e Obras em Brusque." },
+    { property: "og:title", content: "Mapa de Saúde, Vigilância e Obras | OuviDesk" },
+    { property: "og:description", content: "Locais e protocolos de Saúde, Vigilância Sanitária e Obras em Brusque." },
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),
@@ -108,8 +108,12 @@ function MapaPage() {
       return (data ?? []).filter((s) => mapDepartmentOf(s) !== null);
     },
   });
+  // Vigilância: busca os protocolos da SMS (a Vigilância é um local dentro dela)
+  // e filtra depois por local/assunto; o marcador da secretaria SMS não aparece.
   const secretariasSelecionadas = useMemo(
-    () => (scopeEfetivo ? secretariasMapa.filter((s) => matchesMapDepartment(s, scopeEfetivo)) : []),
+    () => (scopeEfetivo === "vigilancia"
+      ? secretariasMapa.filter((s) => mapDepartmentOf(s) === "saude")
+      : scopeEfetivo ? secretariasMapa.filter((s) => matchesMapDepartment(s, scopeEfetivo)) : []),
     [secretariasMapa, scopeEfetivo],
   );
   const secretariaIdsSelecionadas = useMemo(
@@ -172,6 +176,7 @@ function MapaPage() {
 
   const points = useMemo<MapPoint[]>(() => {
     return (protocolos as any[])
+      .filter(p => scopeEfetivo !== "vigilancia" || ehVigilancia(p))
       .filter(p => status === "todos" || p.status === status)
       .filter(p => localFiltroId === "todos" || p.local_id === localFiltroId)
       .filter(p => prazo === "todos" || (prazo === "atrasados") === (situacaoProtocolo(p as any).situacao === "vencido"))
@@ -197,11 +202,12 @@ function MapaPage() {
         local_id: p.local_id,
         mapDepartment: mapDepartmentOf(p.secretarias ?? {}),
       }));
-  }, [protocolos, status, prazo, localFiltroId]);
+  }, [protocolos, status, prazo, localFiltroId, scopeEfetivo]);
 
   // Para popups dos locais: lista de protocolos por local_id (independe de coordenadas)
   const pointsParaLocais = useMemo<MapPoint[]>(() => {
     return (protocolosTodos as any[])
+      .filter(p => scopeEfetivo !== "vigilancia" || ehVigilancia(p))
       .filter(p => status === "todos" || p.status === status)
       .filter(p => localFiltroId === "todos" || p.local_id === localFiltroId)
       .filter(p => prazo === "todos" || (prazo === "atrasados") === (situacaoProtocolo(p as any).situacao === "vencido"))
@@ -220,9 +226,11 @@ function MapaPage() {
         data_conclusao: p.data_conclusao,
         data_prorrogacao: p.data_prorrogacao,
       }));
-  }, [protocolosTodos, status, prazo, localFiltroId]);
+  }, [protocolosTodos, status, prazo, localFiltroId, scopeEfetivo]);
 
   const secretariaPoints = useMemo<SecretariaPoint[]>(() => {
+    // Vigilância: sem marcador da secretaria SMS.
+    if (scopeEfetivo === "vigilancia") return [];
     return secretariasSelecionadas
       .filter((s) => s.latitude != null && s.longitude != null)
       .map((s) => ({
@@ -234,10 +242,11 @@ function MapaPage() {
         endereco: s.endereco,
         icone: s.icone,
       }));
-  }, [secretariasSelecionadas]);
+  }, [secretariasSelecionadas, scopeEfetivo]);
 
   const localPoints = useMemo<LocalPoint[]>(() => {
     return locaisComCoord
+      .filter(l => scopeEfetivo !== "vigilancia" || l.id === VIGILANCIA_LOCAL_ID)
       .filter(l => localFiltroId === "todos" || l.id === localFiltroId)
       .map(l => ({
         id: l.id,
@@ -248,7 +257,13 @@ function MapaPage() {
         secretariaIcone: l.secretarias?.icone,
         mapDepartment: mapDepartmentOf(l.secretarias ?? {}),
       }));
-  }, [locaisComCoord, localFiltroId]);
+  }, [locaisComCoord, localFiltroId, scopeEfetivo]);
+
+  // Opções do filtro de unidade: na Vigilância, só o local da Vigilância.
+  const locaisFiltro = useMemo(
+    () => locaisComCoord.filter(l => scopeEfetivo !== "vigilancia" || l.id === VIGILANCIA_LOCAL_ID),
+    [locaisComCoord, scopeEfetivo],
+  );
 
   const localSelecionadoParaAdicionar = useMemo(
     () => locaisSemCoord.find(l => l.id === addLocalId),
@@ -260,8 +275,12 @@ function MapaPage() {
       <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <HeartPulse className="h-6 w-6 text-emerald-500" />
-            {scopeEfetivo === "obras" ? "Mapa de Obras (SOSU)" : "Mapa da Saúde"}
+            {scopeEfetivo === "vigilancia" ? (
+              <Search className="h-6 w-6 text-emerald-500" />
+            ) : (
+              <HeartPulse className="h-6 w-6 text-emerald-500" />
+            )}
+            {scopeEfetivo === "obras" ? "Mapa de Obras (SOSU)" : scopeEfetivo === "vigilancia" ? "Mapa da Vigilância Sanitária" : "Mapa da Saúde"}
           </h1>
           <p className="text-sm text-muted-foreground">
             Pontos e protocolos das áreas selecionadas em Brusque.
@@ -282,7 +301,7 @@ function MapaPage() {
       {scopeEfetivo === null ? (
         <Card>
           <CardContent className="py-12 text-center text-sm text-muted-foreground">
-            Nenhuma das suas áreas possui mapa (Saúde ou Obras).
+            Nenhuma das suas áreas possui mapa (Saúde, Vigilância ou Obras).
           </CardContent>
         </Card>
       ) : (
@@ -327,7 +346,7 @@ function MapaPage() {
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="todos">Todas as unidades/locais</SelectItem>
-                {locaisComCoord.map((l: any) => (
+                {locaisFiltro.map((l: any) => (
                   <SelectItem key={l.id} value={l.id}>{l.nome}</SelectItem>
                 ))}
               </SelectContent>
@@ -346,6 +365,7 @@ function MapaPage() {
           <ManifestacoesMap
             points={[...points, ...pointsParaLocais.filter(pp => !points.some(p => p.id === pp.id))]}
             height={600}
+            pinosIndividuais={scopeEfetivo === "vigilancia"}
             secretarias={secretariaPoints}
             locais={localPoints}
             onOpenProtocolo={(id) => {

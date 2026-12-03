@@ -28,6 +28,14 @@ describe("obterIconeSecretaria", () => {
     expect(obterIconeSecretaria(null, "saude").emoji).toBe("🏥");
   });
 
+  it("usa a lupa para a Vigilância Sanitária", () => {
+    expect(obterIconeSecretaria("vigilancia_sanitaria", "saude")).toMatchObject({
+      key: "vigilancia_sanitaria",
+      emoji: "🔍",
+      label: "Vigilância Sanitária",
+    });
+  });
+
   it("rejeita texto, múltiplos emojis e conteúdo HTML nos ícones personalizados", () => {
     expect(isCustomMapEmoji("🏗️")).toBe(true);
     expect(isCustomMapEmoji("👩‍⚕️")).toBe(true);

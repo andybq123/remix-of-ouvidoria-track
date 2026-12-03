@@ -1,5 +1,16 @@
-export type MapDepartmentScope = "saude" | "obras" | "todos";
+export type MapDepartmentScope = "saude" | "obras" | "vigilancia" | "todos";
 export type MapDepartment = Exclude<MapDepartmentScope, "todos">;
+
+/** Local da Vigilância Sanitária (Saúde) — filtro do mapa da Vigilância por id, não por nome. */
+export const VIGILANCIA_LOCAL_ID = "feaa6f58-4d3e-484f-896e-56790b4807dc";
+
+/** Assuntos que pertencem à Vigilância Sanitária (comparar após normalização). */
+export const ASSUNTOS_VIGILANCIA = [
+  "Condição sanitária irregular",
+  "Foco de dengue",
+  "Falta de Higiene",
+  "Infestação / Proliferação de animais ou pragas",
+] as const;
 
 export type MapDepartmentRecord = {
   nome?: string | null;
@@ -40,12 +51,31 @@ export function matchesMapDepartment(
 }
 
 /**
+ * Protocolo da Vigilância Sanitária: tem o local da Vigilância ou um dos
+ * assuntos da Vigilância. O filtro por assunto cobre o legado (protocolos
+ * sem local) e a transição; a longo prazo basta o local_id.
+ * Usa "contém" porque o assunto pode vir prefixado (ex.: "Ouvidoria
+ * 4.161/2026: Foco de dengue") ou com pequenas variações de grafia.
+ */
+export function ehVigilancia(protocolo: {
+  local_id?: string | null;
+  assunto?: string | null;
+}): boolean {
+  if (protocolo.local_id === VIGILANCIA_LOCAL_ID) return true;
+  const assunto = normalize(protocolo.assunto);
+  if (!assunto) return false;
+  return ASSUNTOS_VIGILANCIA.some((a) => assunto.includes(normalize(a)));
+}
+
+/**
  * Áreas do mapa que o usuário pode ver, dada sua lista de secretarias
- * vinculadas (user_secretarias). Lista vazia = sem restrição = ambas as áreas.
- * Lista com áreas, mas nenhuma de Saúde/Obras = nenhum mapa disponível.
+ * vinculadas (user_secretarias). Lista vazia = sem restrição = todas as áreas.
+ * Lista com áreas, mas nenhuma de Saúde/Obras/Vigilância = nenhum mapa disponível.
+ * A Vigilância é um local dentro da SMS: quem só tem a SMS vê o mapa da Saúde;
+ * o mapa da Vigilância aparece para quem não tem restrição de área.
  */
 export function escoposMapaPermitidos(areas: MapDepartmentRecord[]): MapDepartment[] {
-  if (areas.length === 0) return ["saude", "obras"];
+  if (areas.length === 0) return ["saude", "obras", "vigilancia"];
   const escopos = new Set<MapDepartment>();
   for (const area of areas) {
     const dep = mapDepartmentOf(area);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coberturaSaudeMapa } from "./map-health-coverage";
+import { coberturaSaudeMapa, coberturaVigilanciaMapa } from "./map-health-coverage";
 import { isInMonth } from "./month-filter";
 
 describe("ouvidorias da Saúde no mapa", () => {
@@ -29,5 +29,27 @@ describe("ouvidorias da Saúde no mapa", () => {
       { ...base, id: "outubro", data_abertura: "2026-10-31" },
     ].filter(p => isInMonth(p.data_abertura, "2026-11"));
     expect(coberturaSaudeMapa(points, []).semLocalizacao.map(p => p.id)).toEqual(["3804/2026"]);
+  });
+});
+
+describe("ouvidorias da Vigilância no mapa (sem absorção pela unidade)", () => {
+  const base = { id: "4161", lat: -27.12, lng: -48.92, local_id: "feaa6f58-4d3e-484f-896e-56790b4807dc" };
+  it("dá pino próprio mesmo com o local da Vigilância visível", () => {
+    const result = coberturaVigilanciaMapa([base]);
+    expect(result.individuais).toEqual([base]);
+    expect(result.porUnidade).toBe(0);
+    expect(result.semLocalizacao).toHaveLength(0);
+  });
+  it("mantém sem localização a ouvidoria sem coordenadas", () => {
+    const p = { ...base, lat: NaN, lng: NaN };
+    const result = coberturaVigilanciaMapa([p]);
+    expect(result.individuais).toHaveLength(0);
+    expect(result.semLocalizacao).toEqual([p]);
+  });
+  it("separa localizadas de sem localização no mesmo lote", () => {
+    const sem = { ...base, id: "sem-coord", lat: NaN, lng: NaN };
+    const result = coberturaVigilanciaMapa([base, sem]);
+    expect(result.individuais.map(p => p.id)).toEqual(["4161"]);
+    expect(result.semLocalizacao.map(p => p.id)).toEqual(["sem-coord"]);
   });
 });
