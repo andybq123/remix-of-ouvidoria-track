@@ -68,6 +68,25 @@ export function ehVigilancia(protocolo: {
 }
 
 /**
+ * O protocolo pertence ao mapa do escopo? A Vigilância Sanitária tem mapa
+ * próprio: no mapa da Saúde ela não aparece (nem por local nem por
+ * assunto) e no mapa da Vigilância só entram os protocolos dela. Nos
+ * demais escopos ("obras", "todos") este filtro não exclui nada — a
+ * secretaria da Vigilância (SMS) não está nos ids do escopo, então ela
+ * não vaza por lá. Sem escopo (null), nada é visível. As demais regras de
+ * cada página (secretaria, só atrasadas em Obras) continuam onde estão.
+ */
+export function protocoloNoEscopoMapa(
+  protocolo: { local_id?: string | null; assunto?: string | null },
+  scope: MapDepartmentScope | null,
+): boolean {
+  if (scope === null) return false;
+  if (scope === "vigilancia") return ehVigilancia(protocolo);
+  if (scope === "saude") return !ehVigilancia(protocolo);
+  return true;
+}
+
+/**
  * Áreas do mapa que o usuário pode ver, dada sua lista de secretarias
  * vinculadas (user_secretarias). Lista vazia = sem restrição = todas as áreas.
  * Lista com áreas, mas nenhuma de Saúde/Obras/Vigilância = nenhum mapa disponível.

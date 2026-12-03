@@ -13,7 +13,7 @@ import { ProtocoloDetailDialog } from "@/components/protocolo-detail-dialog";
 import { toast } from "sonner";
 import { MapPointPicker } from "@/components/map-point-picker";
 import { categoriaDoProtocolo, situacaoProtocolo, estavaAtrasadoNaData } from "@/lib/prazo";
-import { escoposMapaPermitidos, mapDepartmentOf, matchesMapDepartment, ehVigilancia, VIGILANCIA_LOCAL_ID, type MapDepartmentScope } from "@/lib/map-departments";
+import { escoposMapaPermitidos, mapDepartmentOf, matchesMapDepartment, protocoloNoEscopoMapa, VIGILANCIA_LOCAL_ID, type MapDepartmentScope } from "@/lib/map-departments";
 import { MapDepartmentToggle } from "@/components/map-department-toggle";
 import {
   AlertDialog,
@@ -193,7 +193,7 @@ function MapaPage() {
   const points = useMemo<MapPoint[]>(() => {
     const ref = new Date();
     return (protocolos as any[])
-      .filter(p => scopeEfetivo !== "vigilancia" || ehVigilancia(p))
+      .filter(p => protocoloNoEscopoMapa(p, scopeEfetivo))
       .filter(p => passaFiltroExibir(p, exibir, ref))
       .filter(p => localFiltroId === "todos" || p.local_id === localFiltroId)
       .map(p => ({
@@ -224,7 +224,7 @@ function MapaPage() {
   const pointsParaLocais = useMemo<MapPoint[]>(() => {
     const ref = new Date();
     return (protocolosTodos as any[])
-      .filter(p => scopeEfetivo !== "vigilancia" || ehVigilancia(p))
+      .filter(p => protocoloNoEscopoMapa(p, scopeEfetivo))
       .filter(p => passaFiltroExibir(p, exibir, ref))
       .filter(p => localFiltroId === "todos" || p.local_id === localFiltroId)
       .map(p => ({
@@ -263,6 +263,8 @@ function MapaPage() {
   const localPoints = useMemo<LocalPoint[]>(() => {
     return locaisComCoord
       .filter(l => scopeEfetivo !== "vigilancia" || l.id === VIGILANCIA_LOCAL_ID)
+      // Saúde: o local da Vigilância não aparece — ele só existe no mapa da Vigilância.
+      .filter(l => scopeEfetivo !== "saude" || l.id !== VIGILANCIA_LOCAL_ID)
       .filter(l => localFiltroId === "todos" || l.id === localFiltroId)
       .map(l => ({
         id: l.id,
@@ -275,9 +277,12 @@ function MapaPage() {
       }));
   }, [locaisComCoord, localFiltroId, scopeEfetivo]);
 
-  // Opções do filtro de unidade: na Vigilância, só o local da Vigilância.
+  // Opções do filtro de unidade: na Vigilância, só o local da Vigilância;
+  // na Saúde, todos menos o da Vigilância (ele só aparece no mapa da Vigilância).
   const locaisFiltro = useMemo(
-    () => locaisComCoord.filter(l => scopeEfetivo !== "vigilancia" || l.id === VIGILANCIA_LOCAL_ID),
+    () => locaisComCoord
+      .filter(l => scopeEfetivo !== "vigilancia" || l.id === VIGILANCIA_LOCAL_ID)
+      .filter(l => scopeEfetivo !== "saude" || l.id !== VIGILANCIA_LOCAL_ID),
     [locaisComCoord, scopeEfetivo],
   );
 
