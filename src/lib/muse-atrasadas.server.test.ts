@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classificarAtrasadas, isAtrasadaVencida, musePausado } from "./muse-atrasadas.server";
+import { classificarAtrasadas, classificarSelecionadas, isAtrasadaVencida, musePausado } from "./muse-atrasadas.server";
 import type { ProtocoloAtrasadoRow } from "./muse-atrasadas.server";
 
 const REF = new Date("2026-11-24T12:00:00-03:00");
@@ -53,6 +53,21 @@ describe("seleção de atrasadas do Muse", () => {
     expect(sel.semLink).toBe(1);
     expect(sel.totalAtrasadas).toBe(2);
     expect(sel.secretarias).toEqual([{ id: "sec-1", nome: "Secretaria de Saúde" }]);
+  });
+
+  it("IDs explícitos aceitam em andamento dentro do prazo (não só atrasadas)", () => {
+    const sel = classificarSelecionadas(
+      [
+        row({ id: "a", numero: "3.321/2026" }), // atrasada, com link
+        row({ id: "b", numero: "3.802/2026", data_abertura: "2026-11-20" }), // dentro do prazo, com link
+        row({ id: "c", numero: "3.677/2026", url: null }), // atrasada, sem link
+        row({ id: "d", numero: "9.999/2026", status: "concluido" }), // concluída: fora
+        row({ id: "e", numero: "0.116/2026", tipo: "esic" }), // e-SIC: fora
+      ],
+      REF,
+    );
+    expect(sel.elegiveis.map((e) => e.numero)).toEqual(["3.321/2026", "3.802/2026"]);
+    expect(sel.semLink).toBe(1);
   });
 
   it("flag de pausa: true quando onedoc_config.muse_pausado é true, false sem a coluna", async () => {
