@@ -64,8 +64,9 @@ export const Route = createFileRoute("/api/public/muse/conferir-atrasadas")({
             );
           }
 
-          // Seleção: IDs explícitos (o que o Muse viu em GET /atrasadas)
-          // ou, sem eles, a lista de atrasadas montada no servidor.
+          // Seleção: IDs explícitos (os que o Muse viu em GET /atrasadas
+          // ou em GET /protocolos — incluindo em andamento dentro do
+          // prazo) ou, sem eles, a lista de atrasadas montada no servidor.
           // Nunca o lote global de abertas.
           const sel = protocoloIds
             ? await selecionarPorIdsMuse(supabaseAdmin, protocoloIds, { secretariaId })
@@ -118,7 +119,11 @@ export const Route = createFileRoute("/api/public/muse/conferir-atrasadas")({
               tipo: "lote",
               protocolo_ids: ids,
               total: ids.length,
-              contexto: { escopo: "atrasadas", origem: "muse", secretarias: sel.secretarias },
+              contexto: {
+                escopo: protocoloIds ? "selecionadas" : "atrasadas",
+                origem: "muse",
+                secretarias: sel.secretarias,
+              },
             })
             .select("id")
             .single();

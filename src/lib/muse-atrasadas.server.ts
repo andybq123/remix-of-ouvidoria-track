@@ -109,6 +109,48 @@ export function classificarAtrasadas(
   };
 }
 
+/**
+ * Classifica IDs explícitos para conferência: aceita ouvidorias não
+ * concluídas com link do 1Doc, estejam ou não atrasadas. O lote global
+ * (sem IDs) continua restrito às atrasadas — ver classificarAtrasadas.
+ * e-SIC nunca entra (o tipo precisa ser "ouvidoria"), e concluídas também
+ * não. O prazo final e os dias de atraso são calculados do mesmo jeito
+ * (diasAtraso <= 0 quando ainda está dentro do prazo).
+ */
+export function classificarSelecionadas(
+  rows: readonly ProtocoloAtrasadoRow[],
+  refDate: Date = new Date(),
+): { elegiveis: AtrasadaMuse[]; semLink: number } {
+  const elegiveis: AtrasadaMuse[] = [];
+  let semLink = 0;
+  for (const row of rows) {
+    if (row.tipo !== "ouvidoria" || row.status === "concluido" || !row.data_abertura) continue;
+    const r = estavaAtrasadoNaData(
+      {
+        tipo: "ouvidoria",
+        data_abertura: row.data_abertura,
+        prorrogado: !!row.prorrogado,
+        status: row.status as "aberto" | "em_andamento" | "concluido",
+        data_conclusao: null,
+      },
+      refDate,
+    );
+    const item: AtrasadaMuse = {
+      id: row.id,
+      numero: row.numero,
+      secretaria: row.secretarias?.nome ?? "Sem secretaria",
+      dataAbertura: row.data_abertura,
+      prazoFinal: dataIsoLocal(r.prazoFinal),
+      diasAtraso: r.diasAtraso,
+      prorrogado: !!row.prorrogado,
+      url: row.url ?? null,
+    };
+    if (/1doc/i.test(item.url ?? "")) elegiveis.push(item);
+    else semLink++;
+  }
+  return { elegiveis, semLink };
+}
+
 // Cliente Supabase (admin) passado pelos chamadores; o builder encadeado
 // (select/eq/order/range/in) não tem tipo estrutural simples neste repo.
 type SupabaseAdminLike = {
@@ -140,9 +182,11 @@ export async function listarAtrasadasMuse(
 }
 
 /**
- * Valida uma lista explícita de IDs (a que o Muse viu em GET /atrasadas)
- * contra o banco, em blocos de 100 como enfileirarOnedoc faz.
- * Só voltam as atrasadas com link do 1Doc; o resto é ignorado.
+ * Valida uma lista explícita de IDs (a que o Muse viu em GET /atrasadas
+ * ou em GET /protocolos) contra o banco, em blocos de 100 como
+ * enfileirarOnedoc faz. Voltam as ouvidorias não concluídas com link do
+ * 1Doc, estejam ou não atrasadas; o resto é ignorado. O lote global (sem
+ * IDs) continua restrito às atrasadas — ver classificarAtrasadas.
  */
 export async function selecionarPorIdsMuse(
   client: SupabaseAdminLike,
@@ -163,19 +207,11 @@ export async function selecionarPorIdsMuse(
     if (error) throw error;
     rows.push(...(data ?? []));
   }
-  const sel = classificarAtrasadas(rows, opts.refDate ?? new Date());
-  const secretarias = new Map<string | null, { id: string | null; nome: string }>();
-  for (const row of rows) {
-    if (!sel.elegiveis.some((e) => e.id === row.id)) continue;
-    secretarias.set(row.secretaria_id, {
-      id: row.secretaria_id,
-      nome: row.secretarias?.nome ?? "Sem secretaria",
-    });
-  }
+  const sel = classificarSelecionadas(rows, opts.refDate ?? new Date());
   return {
     elegiveis: sel.elegiveis,
     semLink: sel.semLink,
-    secretarias: [...secretarias.values()],
+    secretarias: secretariasDaSelecao(rows, sel.elegiveis),
   };
 }
 
