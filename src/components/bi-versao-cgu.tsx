@@ -290,7 +290,7 @@ export function BiVersaoCgu({ stats, mes, mesesOpcoes, onMesChange }: Props) {
                     <Line
                       type="monotone"
                       dataKey="concluidas"
-                      name="Concluídas"
+                      name="Concluídas no mês"
                       stroke="#16a34a"
                       strokeWidth={2}
                       dot={false}
