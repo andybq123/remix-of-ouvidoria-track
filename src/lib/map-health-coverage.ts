@@ -38,9 +38,10 @@ export function coberturaSaudeMapa<T extends HealthPoint>(points: T[]) {
 
 /**
  * Vigilância Sanitária: sem absorção pela unidade — todo protocolo com
- * coordenadas próprias ganha pino individual na ocorrência. A unidade
- * continua existindo no mapa com seu badge, mas não "engole" os pinos.
- * Sem coordenadas, o protocolo só aparece na lista da unidade.
+ * coordenadas próprias ganha pino individual na ocorrência. A unidade NÃO
+ * aparece no mapa (decisão do usuário 2026-12-04: fim do pino agregado);
+ * sem coordenadas, o protocolo só aparece na lista de sem localização do
+ * rodapé do dashboard.
  */
 export function coberturaVigilanciaMapa<T extends HealthPoint>(points: T[]) {
   const individuais: T[] = [];

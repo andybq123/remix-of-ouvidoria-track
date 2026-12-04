@@ -330,7 +330,7 @@ function MapaPage() {
       <MapDepartmentToggle
         value={scopeEfetivo}
         scopes={escoposPermitidos}
-        onChange={(value) => { setMapScope(value); setLocalFiltroId("todos"); setExibir(value === "obras" ? "atrasadas" : "todas"); }}
+        onChange={(value) => { setMapScope(value); setLocalFiltroId("todos"); setExibir(value === "obras" ? "abertas" : "todas"); }}
       />
 
       <Card>

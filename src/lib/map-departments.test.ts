@@ -150,7 +150,6 @@ describe("filtrarProtocolosMapa", () => {
   const SOSU = "sosu-id";
   const sms = { nome: "SMS - SECRETARIA DE SAÚDE", sigla: "SMS" };
   const sosu = { nome: "SOSU - Obras", sigla: "SOSU" };
-  const ref = new Date("2026-12-03T12:00:00");
   const base = {
     id: "x",
     tipo: "ouvidoria",
@@ -202,28 +201,37 @@ describe("filtrarProtocolosMapa", () => {
     // No mapa da Vigilância, mapSecretarias é [] de propósito (sem marcador
     // da SMS) — o conjunto de ids chega vazio e a checagem de secretaria
     // excluiria tudo. A Vigilância passa só pelo filtro de escopo.
-    expect(filtrarProtocolosMapa([vig], "vigilancia", new Set(), ref)).toEqual([vig]);
-    expect(filtrarProtocolosMapa([vig, ubs], "vigilancia", new Set(), ref)).toEqual([vig]);
+    expect(filtrarProtocolosMapa([vig], "vigilancia", new Set())).toEqual([vig]);
+    expect(filtrarProtocolosMapa([vig, ubs], "vigilancia", new Set())).toEqual([vig]);
   });
 
   it("não puxa para o mapa da Vigilância o assunto da Vigilância triado para a SOSU", () => {
     // 3.193/2026, 602/2026 e 681/2026: assunto da Vigilância, secretaria SOSU.
-    expect(filtrarProtocolosMapa([vigSosu], "vigilancia", new Set(), ref)).toEqual([]);
-    expect(filtrarProtocolosMapa([vig, vigSosu], "vigilancia", new Set(), ref)).toEqual([vig]);
+    expect(filtrarProtocolosMapa([vigSosu], "vigilancia", new Set())).toEqual([]);
+    expect(filtrarProtocolosMapa([vig, vigSosu], "vigilancia", new Set())).toEqual([vig]);
   });
 
   it("exclui a Vigilância do mapa da Saúde (correção #47 mantida)", () => {
-    expect(filtrarProtocolosMapa([vig, ubs], "saude", new Set([SMS]), ref)).toEqual([ubs]);
+    expect(filtrarProtocolosMapa([vig, ubs], "saude", new Set([SMS]))).toEqual([ubs]);
   });
 
   it("exige a secretaria no conjunto nos demais escopos", () => {
-    expect(filtrarProtocolosMapa([ubs], "saude", new Set(), ref)).toEqual([]);
-    expect(filtrarProtocolosMapa([ubs], "saude", new Set([SMS]), ref)).toEqual([ubs]);
+    expect(filtrarProtocolosMapa([ubs], "saude", new Set())).toEqual([]);
+    expect(filtrarProtocolosMapa([ubs], "saude", new Set([SMS]))).toEqual([ubs]);
   });
 
-  it("em Obras, só entram as atrasadas até a data de referência", () => {
+  it("em Obras entram todas as em andamento, atrasadas ou não", () => {
     expect(
-      filtrarProtocolosMapa([obrasAtrasada, obrasNoPrazo], "obras", new Set([SOSU]), ref),
-    ).toEqual([obrasAtrasada]);
+      filtrarProtocolosMapa([obrasAtrasada, obrasNoPrazo], "obras", new Set([SOSU])),
+    ).toEqual([obrasAtrasada, obrasNoPrazo]);
+  });
+
+  it("concluídas não entram no mapa do dashboard em nenhum escopo (decisão 2026-12-04)", () => {
+    const concluida = { ...ubs, status: "concluido" as const, data_conclusao: "2026-12-02" };
+    const obrasConcluida = { ...obrasAtrasada, status: "concluido" as const, data_conclusao: "2026-12-02" };
+    const vigConcluida = { ...vig, status: "concluido" as const, data_conclusao: "2026-12-02" };
+    expect(filtrarProtocolosMapa([concluida, ubs], "saude", new Set([SMS]))).toEqual([ubs]);
+    expect(filtrarProtocolosMapa([vigConcluida, vig], "vigilancia", new Set())).toEqual([vig]);
+    expect(filtrarProtocolosMapa([obrasConcluida, obrasNoPrazo], "obras", new Set([SOSU]))).toEqual([obrasNoPrazo]);
   });
 });
