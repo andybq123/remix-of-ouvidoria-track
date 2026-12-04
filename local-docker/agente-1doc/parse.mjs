@@ -85,6 +85,26 @@ export function atualizacaoProtocolo(protocolo, analise) {
   return upd;
 }
 
+/** Decide endereco/latitude/longitude do patch da conferência (não sobrescrever).
+ * A conferência verifica status, não re-extrai endereço: endereço e coordenadas
+ * existentes nunca são sobrescritos; só preenche o que falta.
+ * @returns {{ patch: object, geocodificar: string|null }} `patch` traz os campos
+ * de endereço a incluir (endereco novo + coordenadas zeradas, quando for o caso);
+ * `geocodificar` é o texto a geocodificar para completar as coordenadas (null
+ * quando não há o que completar).
+ */
+// nao-sobrescrever-endereco-2026-12-04
+export function enderecoConferencia(protocolo, atualizacao) {
+  const temEndereco = Boolean(protocolo.endereco);
+  const temCoordenadas = protocolo.latitude != null && protocolo.longitude != null;
+  if (temEndereco && temCoordenadas) return { patch: {}, geocodificar: null };
+  if (!temEndereco && atualizacao.endereco) {
+    return { patch: { endereco: atualizacao.endereco, latitude: null, longitude: null }, geocodificar: atualizacao.endereco };
+  }
+  if (temEndereco && !temCoordenadas) return { patch: {}, geocodificar: protocolo.endereco };
+  return { patch: {}, geocodificar: null };
+}
+
 /** Decide se vale chamar a IA (só quando as regras falharam). */
 export function precisaIA(texto, analise, protocolo = {}) {
   const t = String(texto || "");

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { analisarTexto1doc, atualizacaoProtocolo, precisaIA, validarRespostaIA } from "../../local-docker/agente-1doc/parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA } from "../../local-docker/agente-1doc/parse.mjs";
 
 const EXEMPLO = `17/09/2026 14:16:49
 
@@ -115,5 +115,29 @@ describe("agente 1Doc protege a ouvidoria", () => {
     expect(assuntoComNomeDeSecretaria("secretaria de obras", sec)).toBe(true);
     expect(assuntoComNomeDeSecretaria("Buraco", sec)).toBe(false);
     expect(assuntoComNomeDeSecretaria("", sec)).toBe(false);
+  });
+});
+
+describe("conferência não sobrescreve endereço+coordenadas", () => {
+  const completo = { endereco: "R. Gen. Osório, 348 - Guarani, Brusque - SC", latitude: -27.1, longitude: -48.9 };
+  const cru = { endereco: "R. Gen. Osório, 348 - Guarani, Brusque - SC, Brasil. nº 348. . Cidade: Brusque, Santa Catarina" };
+  it("protocolo com endereco+coords não tem nada de endereço no patch (regressão 03/12)", () => {
+    expect(enderecoConferencia(completo, cru)).toEqual({ patch: {}, geocodificar: null });
+    expect(enderecoConferencia(completo, { endereco: completo.endereco })).toEqual({ patch: {}, geocodificar: null });
+  });
+  it("sem endereço preenche com o extraído e zera as coordenadas", () => {
+    expect(enderecoConferencia({ endereco: null, latitude: null, longitude: null }, cru)).toEqual({
+      patch: { endereco: cru.endereco, latitude: null, longitude: null }, geocodificar: cru.endereco,
+    });
+    expect(enderecoConferencia({ endereco: "", latitude: null, longitude: null }, cru).patch.endereco).toBe(cru.endereco);
+  });
+  it("com endereço mas sem coordenadas mantém o texto e só geocodifica o existente", () => {
+    expect(enderecoConferencia({ endereco: "R. X, 10 - Centro, Brusque - SC", latitude: null, longitude: null }, cru)).toEqual({
+      patch: {}, geocodificar: "R. X, 10 - Centro, Brusque - SC",
+    });
+    expect(enderecoConferencia({ ...completo, longitude: null }, cru).geocodificar).toBe(completo.endereco);
+  });
+  it("sem endereço e sem extraído não mexe em nada", () => {
+    expect(enderecoConferencia({ endereco: null, latitude: null, longitude: null }, {})).toEqual({ patch: {}, geocodificar: null });
   });
 });
