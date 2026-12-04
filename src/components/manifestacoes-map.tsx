@@ -14,6 +14,7 @@ import {
   tipoPinoProtocolo,
   vigilanciaPinSvg,
 } from "@/lib/pino-vigilancia";
+import { obrasPinSvg } from "@/lib/pino-obras";
 
 export { SECRETARIA_ICONES };
 
@@ -29,7 +30,8 @@ function pinSvg(categoria?: string | null) {
     </svg>`;
 }
 
-function obrasPinSvg(icone?: string | null, badgeCount?: number) {
+/** Pino da unidade do Obras (selo com contador): não muda com o pino individual. */
+function obrasUnidadePinSvg(icone?: string | null, badgeCount?: number) {
   const customIcon = obterIconeSecretaria(icone, "obras");
   const badge = badgeCount == null ? "" : badgeCount > 99 ? "99+" : String(badgeCount);
   const badgeSvg = badge
@@ -461,9 +463,12 @@ export function ManifestacoesMap({
     () => secretarias.filter(s => typeof s.lat === "number" && typeof s.lng === "number"),
     [secretarias],
   );
+  // Decisão do usuário (2026-12-04): no mapa da Vigilância (pinos individuais)
+  // a unidade NÃO aparece como marcador agregado — cada ouvidoria aparece no
+  // seu próprio local. O rodapé do dashboard continua com os totais.
   const validLocais = useMemo(
-    () => locais.filter(l => typeof l.lat === "number" && typeof l.lng === "number"),
-    [locais],
+    () => locais.filter(l => typeof l.lat === "number" && typeof l.lng === "number" && !(pinosIndividuais && l.id === VIGILANCIA_LOCAL_ID)),
+    [locais, pinosIndividuais],
   );
   const validProtocolosObras = useMemo(
     () => valid.filter(p => p.mapDepartment === "obras"),
@@ -604,7 +609,7 @@ export function ManifestacoesMap({
           const worksIcon = (group[0].mapDepartment ?? mapDepartmentOf({ nome: group[0].secretaria })) === "obras";
           const el = document.createElement("div");
           el.innerHTML = worksIcon
-            ? obrasPinSvg(iconeLocal(group[0]), group.length)
+            ? obrasUnidadePinSvg(iconeLocal(group[0]), group.length)
             : clusterSvg(group.length, totalProtos, iconeLocal(group[0]));
           el.setAttribute("aria-label", `Grupo de ${group.length} locais · ${obterIconeSecretaria(iconeLocal(group[0]), group[0].mapDepartment ?? mapDepartmentOf({ nome: group[0].secretaria })).label}`);
           el.style.cursor = "pointer";
@@ -632,7 +637,7 @@ export function ManifestacoesMap({
         const count = lista.length;
         const isWorksLocal = (l.mapDepartment ?? mapDepartmentOf({ nome: l.secretaria })) === "obras";
         const el = document.createElement("div");
-        el.innerHTML = isWorksLocal ? obrasPinSvg(iconeLocal(l), count) : localSvg(count, iconeLocal(l));
+        el.innerHTML = isWorksLocal ? obrasUnidadePinSvg(iconeLocal(l), count) : localSvg(count, iconeLocal(l));
         el.style.cursor = onMoveLocalRef.current ? "grab" : "pointer";
         el.setAttribute("aria-label", `Local ${l.nome} · ${obterIconeSecretaria(iconeLocal(l), l.mapDepartment ?? mapDepartmentOf({ nome: l.secretaria })).label}`);
         el.title = onMoveLocalRef.current ? "Arraste para reposicionar" : l.nome;
@@ -671,7 +676,7 @@ export function ManifestacoesMap({
           tipoPino === "vigilancia"
             ? vigilanciaPinSvg(point.categoria)
             : tipoPino === "obras"
-              ? obrasPinSvg(point.secretariaIcone)
+              ? obrasPinSvg(point.atrasada, point.status)
               : pinSvg(point.categoria);
         el.style.cursor = "pointer";
         el.setAttribute("aria-label", `${point.mapDepartment === "obras" ? "Obras" : pinosIndividuais ? "Vigilância" : "Saúde"} · protocolo ${point.numero}`);

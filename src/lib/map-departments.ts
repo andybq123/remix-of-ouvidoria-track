@@ -1,4 +1,4 @@
-import { estavaAtrasadoNaData, type StatusProtocolo, type TipoProtocolo } from "./prazo";
+import { type StatusProtocolo, type TipoProtocolo } from "./prazo";
 
 export type MapDepartmentScope = "saude" | "obras" | "vigilancia" | "todos";
 export type MapDepartment = Exclude<MapDepartmentScope, "todos">;
@@ -142,26 +142,26 @@ export type ProtocoloMapa = {
 
 /**
  * Filtro da lista de protocolos do mapa do dashboard (base acumulada).
+ * Concluídos nunca entram no mapa do dashboard (decisão do usuário
+ * 2026-12-04): nem pinos, nem selos, nem contadores do rodapé. A página
+ * /mapa mantém seu próprio filtro de status e não usa esta função.
  * A Vigilância não passa pelo filtro de secretaria: nesse escopo
  * mapSecretarias é [] de propósito (sem marcador da secretaria SMS), então
  * o conjunto de ids está vazio e a checagem excluiria tudo — foi o que a
  * PR #47 fez sem querer ao trocar o early-return por protocoloNoEscopoMapa
- * sem manter o curto-circuito. Obras: só as atrasadas até a data de
- * referência. Nos demais escopos, a secretaria precisa estar no conjunto.
+ * sem manter o curto-circuito. Obras: todas as em andamento (em aberto
+ * inclui atrasadas). Nos demais escopos, a secretaria precisa estar no conjunto.
  */
 export function filtrarProtocolosMapa(
   protocolos: ProtocoloMapa[],
   scope: MapDepartmentScope,
   departmentIds: Set<string>,
-  refDate: Date,
 ): ProtocoloMapa[] {
   return protocolos.filter((p) => {
+    if (p.status === "concluido") return false;
     if (!protocoloNoEscopoMapa(p, scope)) return false;
     if (scope === "vigilancia") return true;
     if (p.secretaria_id == null || !departmentIds.has(p.secretaria_id)) return false;
-    if (mapDepartmentOf(p.secretarias ?? {}) === "obras") {
-      return estavaAtrasadoNaData(p, refDate).atrasado;
-    }
     return true;
   });
 }

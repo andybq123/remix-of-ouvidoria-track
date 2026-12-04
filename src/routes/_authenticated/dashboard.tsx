@@ -222,6 +222,8 @@ function Dashboard() {
   // Vigilância: só o local da Vigilância Sanitária (os demais locais da Saúde ficam fora).
   // Saúde: todos os locais da SMS, menos o da Vigilância — ele só aparece
   // no mapa da Vigilância, senão ficaria um marcador com 0 protocolos no mapa da Saúde.
+  // No mapa da Vigilância o marcador da unidade não aparece (decisão 2026-12-04):
+  // o componente suprime o local da Vigilância quando pinosIndividuais está ativo.
   const mapLocais = useMemo(
     () => (locaisComCoord as any[]).filter((l) => {
       if (mapScope === "vigilancia") return l.id === VIGILANCIA_LOCAL_ID;
@@ -233,10 +235,10 @@ function Dashboard() {
   );
   const mapProtocolos = useMemo(
     // Acumulado: o mapa mostra o que estava aberto no mês selecionado
-    // (estoque + entradas). Obras: só as atrasadas até o fim do mês
-    // (ou até hoje, em "Todos os meses"/mês atual).
-    () => filtrarProtocolosMapa(acumulados, mapScope, mapDepartmentIds, refDateAtraso),
-    [acumulados, mapScope, mapDepartmentIds, refDateAtraso],
+    // (estoque + entradas). Concluídas nunca entram no mapa (decisão do
+    // usuário 2026-12-04); Obras mostra todas as em andamento.
+    () => filtrarProtocolosMapa(acumulados, mapScope, mapDepartmentIds),
+    [acumulados, mapScope, mapDepartmentIds],
   );
   const localCoordById = useMemo(
     () => new Map((locaisComCoord as any[]).map((l) => [l.id, { lat: l.latitude, lng: l.longitude }])),
@@ -261,10 +263,16 @@ function Dashboard() {
     }))),
     [mapProtocolos],
   );
-  const obrasSemCoord = useMemo(
-    () => mapProtocolos.filter((p: any) =>
-      mapDepartmentOf(p.secretarias ?? {}) === "obras" &&
-      (p.latitude == null || p.longitude == null) && !localCoordById.has(p.local_id)).length,
+  // Obras: localizada = tem coordenadas próprias ou o local tem coordenadas
+  // (o ponto do mapa cai no local nesse caso); sem localização abre a lista.
+  const coberturaObras = useMemo(
+    () => {
+      const semLocalizacao = mapProtocolos.filter((p: any) =>
+        mapDepartmentOf(p.secretarias ?? {}) === "obras" &&
+        (p.latitude == null || p.longitude == null) && !localCoordById.has(p.local_id));
+      const totalObras = mapProtocolos.filter((p: any) => mapDepartmentOf(p.secretarias ?? {}) === "obras").length;
+      return { semLocalizacao, localizadas: totalObras - semLocalizacao.length };
+    },
     [mapProtocolos, localCoordById],
   );
   // Resumo operacional (motor de SLA único)
@@ -1086,12 +1094,18 @@ function Dashboard() {
             </div>
           )}
           {mapScope === "obras" && (
-            <p className="text-xs text-muted-foreground mt-2">
-              Mostrando <strong>{mapProtocolos.length}</strong> ouvidoria(s) de Obras <strong>atrasadas</strong>{mes === "all" ? " (todos os meses)" : ` até ${formatMonthLabel(mes)}`}.
-              {obrasSemCoord > 0 && (
-                <> {obrasSemCoord} atrasada(s) ainda sem localização no mapa — abra o protocolo e marque o endereço para o pino aparecer.</>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>Obras · {mes === "all" ? "Todos os meses" : `acumuladas até ${formatMonthLabel(mes)}`} · <strong>{mapProtocolos.length}</strong> ouvidoria(s)</span>
+              <span>· <strong>{coberturaObras.localizadas}</strong> localizada(s)</span>
+              {coberturaObras.semLocalizacao.length > 0 && (
+                <Button variant="link" size="sm" className="h-auto px-0 py-0 text-xs" onClick={() => {
+                  const ids = new Set(coberturaObras.semLocalizacao.map(p => p.id));
+                  openDrill("Obras — sem localização", p => ids.has(p.id), "acumulados");
+                }}>
+                  {coberturaObras.semLocalizacao.length} sem localização
+                </Button>
               )}
-            </p>
+            </div>
           )}
         </CardContent>
       </Card>
