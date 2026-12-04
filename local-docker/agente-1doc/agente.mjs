@@ -2,7 +2,7 @@
 // com a configuração salva no sistema e confere baixa/arquivamento de cada ouvidoria.
 import { chromium } from "playwright";
 import { webcrypto as wc } from "node:crypto";
-import { analisarTexto1doc, atualizacaoProtocolo, precisaIA, validarRespostaIA, somenteCamposAgente, assuntoDoCatalogo } from "./parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, somenteCamposAgente, assuntoDoCatalogo } from "./parse.mjs";
 import { login, lerPaginaOuvidoria } from "./sessao.mjs";
 import { resultadoConferencia } from "./resultado.mjs";
 import { limparUrl, resolverRastreio1doc } from "./url.mjs";
@@ -128,12 +128,14 @@ async function processar(job) {
           const upd = somenteCamposAgente(atualizacaoProtocolo(p, a));
           const assunto = assuntoDoCatalogo(texto, catalogo);
           if (assunto && assunto !== p.assunto) upd.assunto = assunto;
-          if (upd.endereco || p.latitude == null || p.longitude == null) {
-            // Um endereço novo nunca pode conservar o ponto do endereço antigo.
-            if (upd.endereco) Object.assign(upd, { latitude: null, longitude: null });
-            const end = upd.endereco || p.endereco;
-            if (end) { const c = await geocodificar(end); if (c) Object.assign(upd, c); }
-          }
+          // nao-sobrescrever-endereco-2026-12-04: a conferência verifica status,
+          // não re-extrai endereço. Endereço e coordenadas existentes nunca são
+          // sobrescritos; só preenche o que falta (endereco ausente, ou
+          // coordenadas ausentes a partir do endereço já gravado).
+          const endConf = enderecoConferencia(p, upd);
+          delete upd.endereco; delete upd.latitude; delete upd.longitude;
+          Object.assign(upd, endConf.patch);
+          if (endConf.geocodificar) { const c = await geocodificar(endConf.geocodificar); if (c) Object.assign(upd, c); }
           await rest("rpc/aplicar_conferencia_1doc_job", { method: "POST", body: JSON.stringify({
             p_job_id: job.id,
             p_id: p.id, p_patch: somenteCamposAgente(upd),
