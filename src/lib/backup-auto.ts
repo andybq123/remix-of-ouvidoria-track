@@ -34,6 +34,49 @@ export function extrairDrivePastaId(valor: string | null | undefined): string | 
   return null;
 }
 
+/**
+ * Valida o JSON do token OAuth do Google Drive — o objeto devolvido por
+ * `rclone authorize "drive"` (access_token, token_type, refresh_token e
+ * expiry). Devolve null quando válido, ou a mensagem de erro.
+ *
+ * O access_token pode estar vencido quando colado (vale 1 hora): o
+ * rclone renova com o refresh_token a cada execução, então a validade
+ * da data não é exigida — só que ela exista e seja uma data legível.
+ */
+export function validarDriveOauthToken(json: unknown): string | null {
+  if (!json || typeof json !== "object" || Array.isArray(json)) {
+    return "O token OAuth não é um JSON válido.";
+  }
+  const j = json as Record<string, unknown>;
+  if (typeof j.access_token !== "string" || !j.access_token.trim()) {
+    return "O token OAuth não tem access_token.";
+  }
+  if (typeof j.refresh_token !== "string" || !j.refresh_token.trim()) {
+    return "O token OAuth não tem refresh_token.";
+  }
+  if (typeof j.token_type !== "string" || !j.token_type.trim()) {
+    return "O token OAuth não tem token_type.";
+  }
+  if (typeof j.expiry !== "string" || Number.isNaN(Date.parse(j.expiry))) {
+    return "O token OAuth não tem expiry válido.";
+  }
+  return null;
+}
+
+/**
+ * Qual autenticação do Drive está ativa. O token OAuth prevalece sobre
+ * a conta de serviço quando os dois estão configurados (é a mesma
+ * precedência do backup-auto.sh). Sem nenhum: null.
+ */
+export function autenticacaoDriveAtiva(c: {
+  tem_sa_json: boolean;
+  tem_oauth_token: boolean;
+}): "oauth" | "service_account" | null {
+  if (c.tem_oauth_token) return "oauth";
+  if (c.tem_sa_json) return "service_account";
+  return null;
+}
+
 /** Rótulo curto do intervalo para o painel ("a cada 6 horas", "diário"...). */
 export function intervaloLabel(horas: number): string {
   if (horas === 24) return "diário";
@@ -110,6 +153,8 @@ export type BackupConfigForm = {
   drive_pasta_url: string;
   drive_sa_email: string | null;
   tem_sa_json: boolean;
+  /** Token OAuth (conta Google do usuário) configurado. Prevalece sobre a conta de serviço. */
+  tem_oauth_token: boolean;
   destino_s3: boolean;
   s3_endpoint: string;
   s3_bucket: string;
@@ -138,8 +183,8 @@ export function validarBackupConfig(c: BackupConfigForm): string[] {
     if (!extrairDrivePastaId(c.drive_pasta_url)) {
       erros.push("Informe o link da pasta do Google Drive.");
     }
-    if (!c.tem_sa_json) {
-      erros.push("Envie o JSON da conta de serviço do Google Drive.");
+    if (!c.tem_sa_json && !c.tem_oauth_token) {
+      erros.push("Envie o JSON da conta de serviço ou o token OAuth do Google Drive.");
     }
   }
   if (c.destino_s3) {

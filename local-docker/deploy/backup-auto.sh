@@ -7,7 +7,9 @@
 #  está vencido (ou foi solicitado pelo painel), faz o dump completo
 #  do banco + .env.local e envia aos destinos ativos:
 #    - pasta na VPS (local-docker/<vps_pasta>/auto-<data>)
-#    - Google Drive, via rclone + conta de serviço (JSON no banco)
+#    - Google Drive, via rclone — conta de serviço (JSON no banco) ou
+#      token OAuth da conta Google do usuário (JSON no banco; prevalece
+#      sobre a conta de serviço quando os dois estão configurados)
 #    - S3 compatível (B2, Wasabi, MinIO...), via rclone
 #  Cada execução é gravada em public.backup_runs (o painel mostra o
 #  histórico e o alerta semanal lê o último backup com sucesso).
@@ -104,6 +106,16 @@ if tem_sa:
     with open(f"{tmp}/sa.json", "w") as f:
         json.dump(sa, f)
 
+# Token OAuth do Drive (rclone authorize "drive"): o access_token pode
+# estar vencido no banco — o rclone renova com o refresh_token a cada
+# execução, então o que vale é o refresh_token. Gravado em uma linha
+# para ir direto como `token = {...}` no rclone.conf.
+oauth = cfg.get("drive_oauth_token")
+tem_oauth = bool(oauth)
+if tem_oauth:
+    with open(f"{tmp}/oauth-token.json", "w") as f:
+        f.write(json.dumps(oauth, separators=(",", ":")))
+
 out = {
     "HABILITADO": "true" if cfg.get("habilitado") else "false",
     "INTERVALO_HORAS": cfg.get("intervalo_horas") or 24,
@@ -114,6 +126,7 @@ out = {
     "DESTINO_DRIVE": "true" if cfg.get("destino_drive") else "false",
     "DRIVE_PASTA_ID": pasta_id(cfg.get("drive_pasta_url")),
     "TEM_SA": "true" if tem_sa else "false",
+    "TEM_OAUTH": "true" if tem_oauth else "false",
     "DESTINO_S3": "true" if cfg.get("destino_s3") else "false",
     "S3_ENDPOINT": cfg.get("s3_endpoint") or "",
     "S3_BUCKET": cfg.get("s3_bucket") or "",
@@ -192,9 +205,25 @@ PY
       RC_CONF="$TMPDIR_BACKUP/rclone.conf"
       : > "$RC_CONF"; chmod 600 "$RC_CONF"
       if [ "$DESTINO_DRIVE" = "true" ]; then
-        if [ "$TEM_SA" != "true" ] || [ -z "$DRIVE_PASTA_ID" ]; then
-          falhas+=("Drive: falta a conta de serviço ou o link da pasta no painel")
-        else
+        if [ -z "$DRIVE_PASTA_ID" ]; then
+          falhas+=("Drive: falta o link da pasta no painel")
+        elif [ "$TEM_OAUTH" = "true" ]; then
+          echo "[backup] Drive: autenticação OAuth (conta Google do usuário)." >>"$LOG"
+          cat >>"$RC_CONF" <<RC
+[drive]
+type = drive
+scope = drive
+token = $(cat "$TMPDIR_BACKUP/oauth-token.json")
+root_folder_id = $DRIVE_PASTA_ID
+RC
+          if rclone --config "$RC_CONF" copyto "$zip_path" "drive:/$ARQ_ZIP" --retries 2 >>"$LOG" 2>&1; then
+            DESTINOS_OK+=("drive")
+            rotacionar_rclone "drive:/" || falhas+=("Drive: não consegui apagar as cópias antigas")
+          else
+            falhas+=("Drive: falha no envio (veja $LOG)")
+          fi
+        elif [ "$TEM_SA" = "true" ]; then
+          echo "[backup] Drive: autenticação por conta de serviço." >>"$LOG"
           cat >>"$RC_CONF" <<RC
 [drive]
 type = drive
@@ -208,6 +237,8 @@ RC
           else
             falhas+=("Drive: falha no envio (veja $LOG)")
           fi
+        else
+          falhas+=("Drive: falta a conta de serviço ou o token OAuth no painel")
         fi
       fi
       if [ "$DESTINO_S3" = "true" ]; then
