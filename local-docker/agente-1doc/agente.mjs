@@ -109,7 +109,7 @@ async function processar(job) {
     const ids = job.protocolo_ids || [];
     for (let i = 0; i < ids.length; i += 100) {
       const lote = ids.slice(i, i + 100);
-      const prots = await rest(`protocolos?select=id,numero,assunto,categoria,status,data_conclusao,url,endereco,latitude,longitude,secretaria_id,secretaria_atual_id,local_id,local_atual_id,setor_atual_despacho,setor_atual_em,resolucao,secretarias(nome)&id=in.(${lote.join(",")})`);
+      const prots = await rest(`protocolos?select=id,numero,assunto,categoria,status,data_conclusao,url,endereco,latitude,longitude,secretaria_id,secretaria_atual_id,local_id,local_atual_id,setor_atual_despacho,setor_atual_em,resolucao,secretarias!protocolos_secretaria_id_fkey(nome)&id=in.(${lote.join(",")})`);
       for (const p of prots) {
         const r = { id: p.id, numero: p.numero, assunto: p.assunto ?? null, secretaria_id: p.secretaria_id, secretaria_nome: p.secretarias?.nome ?? "Sem secretaria" };
         try {
