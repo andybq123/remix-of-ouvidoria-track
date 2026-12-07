@@ -1,3 +1,4 @@
+import { CATEGORIAS_RELATORIO, categoriaRelatorio, rotuloCategoriaRelatorio } from "@/lib/categorias-relatorio";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -7,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CATEGORIAS, type CategoriaProtocolo, situacaoProtocolo, formatDate, categoriaLabel, categoriaDoProtocolo, PRAZOS, type TipoProtocolo } from "@/lib/prazo";
+import { type CategoriaProtocolo, situacaoProtocolo, formatDate, PRAZOS, type TipoProtocolo } from "@/lib/prazo";
 import { Download, BarChart3, ChevronRight, FileText, Search, X } from "lucide-react";
 import * as XLSX from "xlsx";
 import {
@@ -108,13 +109,13 @@ function RelatoriosPage() {
   }, [protocolosComAntigos, currentYear]);
 
   const matchesFilter = (p: any) => {
-    if (fCategoria !== "all" && categoriaDoProtocolo(p.tipo, p.categoria) !== fCategoria) return false;
+    if (fCategoria !== "all" && categoriaRelatorio(p.tipo, p.categoria) !== fCategoria) return false;
     if (fTipo !== "all" && p.tipo !== fTipo) return false;
     if (fStatus !== "all" && p.status !== fStatus) return false;
     if (fSecretaria !== "all" && p.secretaria_id !== fSecretaria) return false;
     if (q.trim()) {
       const needle = q.toLowerCase();
-      const hay = [p.numero, p.numero_esic, p.tipo === "esic" ? "e-SIC acesso à informação" : "", categoriaLabel(categoriaDoProtocolo(p.tipo, p.categoria)), p.assunto, p.descricao, p.solicitante, (p as any).secretarias?.nome]
+      const hay = [p.numero, p.numero_esic, categoriaRelatorio(p.tipo, p.categoria) === "esic" ? "e-SIC pedido de informação acesso à informação" : "", rotuloCategoriaRelatorio(categoriaRelatorio(p.tipo, p.categoria)), p.assunto, p.descricao, p.solicitante, (p as any).secretarias?.nome]
         .filter(Boolean).join(" ").toLowerCase();
       if (!hay.includes(needle)) return false;
     }
@@ -133,10 +134,10 @@ function RelatoriosPage() {
   // Comparativo mês a mês por categoria
   const comparativoMensal = useMemo(() => {
     const matrix: Record<string, number[]> = {};
-    CATEGORIAS.forEach(c => { matrix[c.value] = Array(12).fill(0); });
+    CATEGORIAS_RELATORIO.forEach(c => { matrix[c.value] = Array(12).fill(0); });
     doAno.forEach(p => {
       const mes = parseInt(p.data_abertura.slice(5, 7), 10) - 1;
-      const cat = categoriaDoProtocolo(p.tipo, p.categoria);
+      const cat = categoriaRelatorio(p.tipo, p.categoria);
       if (matrix[cat]) matrix[cat][mes]++;
     });
     return matrix;
@@ -149,7 +150,7 @@ function RelatoriosPage() {
       const meses = Array(12).fill(0);
       ps.forEach(p => meses[parseInt(p.data_abertura.slice(5, 7), 10) - 1]++);
       const porCat: Record<string, number> = {};
-      CATEGORIAS.forEach(c => { porCat[c.value] = ps.filter(p => categoriaDoProtocolo(p.tipo, p.categoria) === c.value).length; });
+      CATEGORIAS_RELATORIO.forEach(c => { porCat[c.value] = ps.filter(p => categoriaRelatorio(p.tipo, p.categoria) === c.value).length; });
       const total = ps.length;
       const abertos = ps.filter(p => p.status !== "concluido").length;
       const concluidos = ps.filter(p => p.status === "concluido").length;
@@ -159,7 +160,7 @@ function RelatoriosPage() {
 
   function exportComparativoMensal() {
     const rows: any[] = [];
-    CATEGORIAS.forEach(c => {
+    CATEGORIAS_RELATORIO.forEach(c => {
       const row: any = { Categoria: c.label };
       MESES.forEach((m, i) => row[m] = comparativoMensal[c.value][i]);
       row.Total = comparativoMensal[c.value].reduce((a, b) => a + b, 0);
@@ -175,7 +176,7 @@ function RelatoriosPage() {
     const rows = resumoSecretaria.map(s => {
       const r: any = { Secretaria: s.nome };
       MESES.forEach((m, i) => r[m] = s.meses[i]);
-      CATEGORIAS.forEach(c => r[c.label] = s.porCat[c.value]);
+      CATEGORIAS_RELATORIO.forEach(c => r[c.label] = s.porCat[c.value]);
       r.Total = s.total;
       r.Abertos = s.abertos;
       r.Concluidos = s.concluidos;
@@ -188,7 +189,7 @@ function RelatoriosPage() {
   }
 
   const totalMes = MESES.map((_, i) =>
-    CATEGORIAS.reduce((sum, c) => sum + comparativoMensal[c.value][i], 0)
+    CATEGORIAS_RELATORIO.reduce((sum, c) => sum + comparativoMensal[c.value][i], 0)
   );
   const maxMes = Math.max(1, ...totalMes);
 
@@ -235,7 +236,7 @@ function RelatoriosPage() {
 
         <div className="space-y-1.5">
           {barItems.map((item: any) => {
-            const cat = CATEGORIAS.find(c => c.value === item.dataKey);
+            const cat = CATEGORIAS_RELATORIO.find(c => c.value === item.dataKey);
             const pct = totalAtual > 0 ? ((item.value / totalAtual) * 100).toFixed(0) : "0";
             const color = cat ? CAT_COLORS[cat.value].base : "#64748b";
             return (
@@ -288,7 +289,7 @@ function RelatoriosPage() {
 
   const monthlyChartData = MESES.map((m, i) => {
     const row: Record<string, any> = { mes: m, total: totalMes[i], anoAnterior: totalMesAnoAnterior[i] };
-    CATEGORIAS.forEach(c => { row[c.value] = comparativoMensal[c.value][i]; });
+    CATEGORIAS_RELATORIO.forEach(c => { row[c.value] = comparativoMensal[c.value][i]; });
     return row;
   });
 
@@ -309,7 +310,7 @@ function RelatoriosPage() {
       "Número": p.numero,
       "Número e-SIC": p.numero_esic ?? "",
       "Tipo": PRAZOS[p.tipo as TipoProtocolo].label,
-      "Categoria": categoriaLabel(categoriaDoProtocolo(p.tipo, p.categoria)),
+      "Categoria": rotuloCategoriaRelatorio(categoriaRelatorio(p.tipo, p.categoria)),
       "Assunto": p.assunto,
       "Secretaria": (p as any).secretarias?.nome ?? "",
       "Solicitante": p.solicitante ?? "",
@@ -334,7 +335,7 @@ function RelatoriosPage() {
     if (filtrosAtivos) {
       const partes: string[] = [];
       if (q) partes.push(`busca:"${q}"`);
-      if (fCategoria !== "all") partes.push(`categoria:${categoriaLabel(fCategoria as CategoriaProtocolo)}`);
+      if (fCategoria !== "all") partes.push(`categoria:${rotuloCategoriaRelatorio(fCategoria as CategoriaProtocolo)}`);
       if (fTipo !== "all") partes.push(`tipo:${PRAZOS[fTipo as TipoProtocolo]?.label}`);
       if (fStatus !== "all") partes.push(`status:${fStatus}`);
       if (fSecretaria !== "all") {
@@ -375,7 +376,7 @@ function RelatoriosPage() {
     autoTable(doc, {
       startY: filtrosAtivos ? 84 : 70,
       head: [["Categoria", ...MESES, "Total"]],
-      body: CATEGORIAS.map(c => {
+      body: CATEGORIAS_RELATORIO.map(c => {
         const row = comparativoMensal[c.value];
         return [c.label, ...row.map(String), String(row.reduce((a, b) => a + b, 0))];
       }),
@@ -393,10 +394,10 @@ function RelatoriosPage() {
     pdfHeader(doc, `Resumo por secretaria — ${ano}`);
     autoTable(doc, {
       startY: filtrosAtivos ? 84 : 70,
-      head: [["Secretaria", ...CATEGORIAS.map(c => c.label), "Total", "Abertos", "Concluídos"]],
+      head: [["Secretaria", ...CATEGORIAS_RELATORIO.map(c => c.label), "Total", "Abertos", "Concluídos"]],
       body: resumoSecretaria.map(s => [
         s.nome,
-        ...CATEGORIAS.map(c => String(s.porCat[c.value] ?? 0)),
+        ...CATEGORIAS_RELATORIO.map(c => String(s.porCat[c.value] ?? 0)),
         String(s.total),
         String(s.abertos),
         String(s.concluidos),
@@ -418,7 +419,7 @@ function RelatoriosPage() {
         p.numero,
         p.numero_esic ?? "",
         PRAZOS[p.tipo as TipoProtocolo].label,
-        categoriaLabel(categoriaDoProtocolo(p.tipo, p.categoria)),
+        rotuloCategoriaRelatorio(categoriaRelatorio(p.tipo, p.categoria)),
         (p as any).secretarias?.nome ?? "—",
         (p.assunto ?? "").slice(0, 50),
         formatDate(p.data_abertura),
@@ -490,7 +491,7 @@ function RelatoriosPage() {
                 <SelectTrigger className="w-[170px]"><SelectValue placeholder="Categoria" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Todas categorias</SelectItem>
-                  {CATEGORIAS.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+                  {CATEGORIAS_RELATORIO.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
                 </SelectContent>
               </Select>
               <Select value={fStatus} onValueChange={setFStatus}>
@@ -565,7 +566,7 @@ function RelatoriosPage() {
                   <ComposedChart data={monthlyChartData} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
                     <defs>
-                      {CATEGORIAS.map(c => (
+                      {CATEGORIAS_RELATORIO.map(c => (
                         <linearGradient key={c.value} id={`grad-${c.value}`} x1="0" y1="0" x2="0" y2="1">
                           <stop offset="0%" stopColor={CAT_COLORS[c.value].light} stopOpacity={0.95} />
                           <stop offset="100%" stopColor={CAT_COLORS[c.value].base} stopOpacity={1} />
@@ -582,10 +583,10 @@ function RelatoriosPage() {
                       wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
                       formatter={(value) => {
                         if (value === "anoAnterior") return `Total ${anoAnt}`;
-                        return CATEGORIAS.find(c => c.value === value)?.label ?? value;
+                        return CATEGORIAS_RELATORIO.find(c => c.value === value)?.label ?? value;
                       }}
                     />
-                    {CATEGORIAS.map((c, idx) => (
+                    {CATEGORIAS_RELATORIO.map((c, idx) => (
                       <Bar
                         key={c.value}
                         dataKey={c.value}
@@ -593,7 +594,7 @@ function RelatoriosPage() {
                         fill={`url(#grad-${c.value})`}
                         stroke={CAT_COLORS[c.value].base}
                         strokeWidth={0.5}
-                        radius={idx === CATEGORIAS.length - 1 ? [4, 4, 0, 0] : 0}
+                        radius={idx === CATEGORIAS_RELATORIO.length - 1 ? [4, 4, 0, 0] : 0}
                         maxBarSize={48}
                       />
                     ))}
@@ -626,7 +627,7 @@ function RelatoriosPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {CATEGORIAS.map(c => {
+                  {CATEGORIAS_RELATORIO.map(c => {
                     const total = comparativoMensal[c.value].reduce((a, b) => a + b, 0);
                     return (
                       <tr key={c.value} className="border-b">
@@ -673,7 +674,7 @@ function RelatoriosPage() {
                 <thead>
                   <tr className="border-b text-left bg-secondary/40">
                     <th className="py-2 px-3 font-medium">Secretaria</th>
-                    {CATEGORIAS.map(c => (
+                    {CATEGORIAS_RELATORIO.map(c => (
                       <th key={c.value} className="py-2 px-2 font-medium text-center text-xs">{c.label.split(" ")[0]}</th>
                     ))}
                     <th className="py-2 px-2 font-medium text-center">Total</th>
@@ -691,7 +692,7 @@ function RelatoriosPage() {
                           </div>
                         </Link>
                       </td>
-                      {CATEGORIAS.map(c => (
+                      {CATEGORIAS_RELATORIO.map(c => (
                         <td key={c.value} className="py-2 px-2 text-center tabular-nums text-xs">{s.porCat[c.value as CategoriaProtocolo] || "—"}</td>
                       ))}
                       <td className="py-2 px-2 text-center font-semibold">{s.total || "—"}</td>
