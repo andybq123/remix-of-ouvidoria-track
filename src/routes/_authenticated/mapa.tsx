@@ -144,7 +144,7 @@ function MapaPage() {
       fetchAllPaginated((from, to) =>
         supabase
           .from("protocolos")
-          .select("id, numero, numero_esic, assunto, endereco, latitude, longitude, status, secretaria_id, local_id, categoria, tipo, prorrogado, data_abertura, data_conclusao, locais(nome), secretarias(nome, sigla, icone)")
+          .select("id, numero, numero_esic, assunto, endereco, latitude, longitude, status, secretaria_id, local_id, categoria, tipo, prorrogado, data_abertura, data_conclusao, locais!protocolos_local_id_fkey(nome), secretarias!protocolos_secretaria_id_fkey(nome, sigla, icone)")
           .eq("triagem_pendente", false)
           .in("secretaria_id", secretariaIdsSelecionadas)
           .not("latitude", "is", null)
@@ -182,7 +182,7 @@ function MapaPage() {
       fetchAllPaginated((from, to) =>
         supabase
           .from("protocolos")
-          .select("id, numero, numero_esic, assunto, status, local_id, secretaria_id, tipo, prorrogado, data_abertura, data_conclusao, data_prorrogacao, secretarias(nome, sigla)")
+          .select("id, numero, numero_esic, assunto, status, local_id, secretaria_id, tipo, prorrogado, data_abertura, data_conclusao, data_prorrogacao, secretarias!protocolos_secretaria_id_fkey(nome, sigla)")
           .eq("triagem_pendente", false)
           .in("secretaria_id", secretariaIdsSelecionadas)
           .not("local_id", "is", null)

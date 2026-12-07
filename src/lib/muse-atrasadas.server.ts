@@ -159,7 +159,7 @@ type SupabaseAdminLike = {
 };
 
 const SELECT_ATRASADAS =
-  "id,numero,tipo,status,data_abertura,prorrogado,url,secretaria_id,secretarias(nome)";
+  "id,numero,tipo,status,data_abertura,prorrogado,url,secretaria_id,secretarias!protocolos_secretaria_id_fkey(nome)";
 
 /** Lista atrasadas (vencidas hoje) direto do banco, com limite. */
 export async function listarAtrasadasMuse(

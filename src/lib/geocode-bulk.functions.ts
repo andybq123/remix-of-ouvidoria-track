@@ -88,7 +88,7 @@ export const geocodarProtocolosPendentes = createServerFn({ method: "POST" })
 
     const { data: pendentes, error } = await supabase
       .from("protocolos")
-      .select("id, assunto, descricao, endereco, solicitante, categoria, locais(nome), secretarias(nome)")
+      .select("id, assunto, descricao, endereco, solicitante, categoria, locais!protocolos_local_id_fkey(nome), secretarias!protocolos_secretaria_id_fkey(nome)")
       .is("latitude", null)
       .order("data_abertura", { ascending: false })
       .limit(data.limit);

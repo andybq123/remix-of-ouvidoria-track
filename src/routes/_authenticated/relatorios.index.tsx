@@ -77,7 +77,7 @@ function RelatoriosPage() {
       fetchAllPaginated((from, to) =>
         supabase
           .from("protocolos")
-          .select("*, secretarias(nome)")
+          .select("*, secretarias!protocolos_secretaria_id_fkey(nome)")
           .order("data_abertura", { ascending: false })
           .range(from, to),
       ),

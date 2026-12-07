@@ -166,7 +166,7 @@ function AtrasadasLocalizacao({ secretarias, onVoltar, onAbrir }: {
       const all = await fetchAllPaginated((from, to) => {
         let q = supabase
           .from("protocolos")
-          .select("*, secretarias(nome, sigla), locais(nome)")
+          .select("*, secretarias!protocolos_secretaria_id_fkey(nome, sigla), locais!protocolos_local_id_fkey(nome)")
           .neq("status", "concluido");
         if (!todas) q = q.eq("secretaria_id", sec);
         return q.order("data_abertura", { ascending: true }).range(from, to);
@@ -307,7 +307,7 @@ function TarefasConteudo() {
       const rows = await fetchAllPaginated((from, to) =>
         supabase
           .from("protocolos")
-          .select("*, secretarias(nome, sigla), locais(nome), lock_profile:profiles!protocolos_triagem_lock_por_fkey(nome)")
+          .select("*, secretarias!protocolos_secretaria_id_fkey(nome, sigla), locais!protocolos_local_id_fkey(nome), lock_profile:profiles!protocolos_triagem_lock_por_fkey(nome)")
           .eq("triagem_pendente", true)
           .order("data_abertura", { ascending: false })
           .range(from, to),
