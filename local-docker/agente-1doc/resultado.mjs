@@ -1,5 +1,10 @@
 // Snapshot de alterações efetivamente salvas, independente do estado futuro do protocolo.
-export function resultadoConferencia(protocolo, atualizacao, analise, fonte, agora = new Date()) {
+// `extra` carrega o resultado do setor atual: { despacho_duvida?: string|null, setor_atual_nome?: string|null }.
+export function resultadoConferencia(protocolo, atualizacao, analise, fonte, agora = new Date(), extra = {}) {
+  const secAtualAntes = protocolo.secretaria_atual_id ?? protocolo.secretaria_id ?? null;
+  const locAtualAntes = protocolo.local_atual_id ?? protocolo.local_id ?? null;
+  const secAtualNovo = "secretaria_atual_id" in atualizacao ? atualizacao.secretaria_atual_id : secAtualAntes;
+  const locAtualNovo = "local_atual_id" in atualizacao ? atualizacao.local_atual_id : locAtualAntes;
   return {
     id: protocolo.id, numero: protocolo.numero, assunto: protocolo.assunto ?? null,
     secretaria_id: protocolo.secretaria_id ?? null,
@@ -19,5 +24,10 @@ export function resultadoConferencia(protocolo, atualizacao, analise, fonte, ago
     categoria_anterior: protocolo.categoria ?? null,
     categoria_nova: atualizacao.categoria ?? protocolo.categoria ?? null,
     localizacao_atualizada: atualizacao.latitude != null && atualizacao.longitude != null,
+    setor_atualizado: secAtualNovo !== secAtualAntes || locAtualNovo !== locAtualAntes,
+    setor_atual_anterior: secAtualAntes,
+    setor_atual_novo: secAtualNovo,
+    setor_atual_nome: extra.setor_atual_nome ?? null,
+    despacho_duvida: extra.despacho_duvida ?? null,
   };
 }

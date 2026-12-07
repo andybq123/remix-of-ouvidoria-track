@@ -52,7 +52,8 @@ export function analisarTexto1doc(texto) {
   const marcador = /arquivado\s*\u2705/i.test(t);
 
   const situacao = arquivado_em || marcador ? "arquivada" : baixado_em ? "baixada" : "em_andamento";
-  return { situacao, baixado_em, arquivado_em, setor, endereco: extrairEndereco(t), categoria: categoria1doc(t) };
+  const eventos = eventos1doc(t);
+  return { situacao, baixado_em, arquivado_em, setor, endereco: extrairEndereco(t), categoria: categoria1doc(t), encaminhamento: detectarEncaminhamentoEventos(eventos), ultimoDespacho: extrairUltimoDespachoEventos(eventos) };
 }
 
 /** "Endereço: R. João XXIII, Brusque - SC, 88357, Brasil. . CEP: ..." -> "R. João XXIII, Brusque - SC, 88357, Brasil" */
@@ -133,8 +134,11 @@ export function validarRespostaIA(json, agora = new Date()) {
   return out;
 }
 
-/** Campos que o agente pode gravar. Assunto só com nome do catálogo; secretaria e demais dados nunca mudam. */
-const CAMPOS_AGENTE = ["onedoc_situacao", "onedoc_baixado_em", "onedoc_arquivado_em", "onedoc_verificado_em", "endereco", "latitude", "longitude", "status", "data_conclusao", "assunto", "categoria"];
+/** Campos que o agente pode gravar. A secretaria/local de REGISTRO nunca
+ * mudam; o SETOR ATUAL (secretaria_atual_id/local_atual_id) muda só por
+ * despacho do 1Doc (atualizacaoSetorAtual), e resolucao guarda o último
+ * despacho lido na página. */
+const CAMPOS_AGENTE = ["onedoc_situacao", "onedoc_baixado_em", "onedoc_arquivado_em", "onedoc_verificado_em", "endereco", "latitude", "longitude", "status", "data_conclusao", "assunto", "categoria", "secretaria_atual_id", "local_atual_id", "setor_atual_despacho", "setor_atual_em", "resolucao"];
 export function somenteCamposAgente(upd) {
   return Object.fromEntries(Object.entries(upd || {}).filter(([k]) => CAMPOS_AGENTE.includes(k)));
 }
@@ -176,4 +180,211 @@ export function categoria1doc(texto) {
 export function assuntoComNomeDeSecretaria(assunto, secretarias) {
   const a = norm(assunto);
   return !!a && (secretarias || []).some((n) => norm(n) === a);
+}
+
+// ---------------------------------------------------------------------------
+// Despachos e setor atual (2026-12-07)
+// ---------------------------------------------------------------------------
+// Formato assumido da página do protocolo no 1Doc (innerText): uma linha do
+// tempo com entradas "dd/mm/aaaa hh:mm:ss" seguidas do texto da ação, ex.:
+//   17/09/2026 14:16:49
+//   **** SETA - OUV deu baixa manualmente no prazo ...
+// Um despacho de encaminhamento tem a forma "encaminhou/encaminhado para
+// <setor>". Como não há amostra real de despacho de encaminhamento, a
+// detecção é conservadora: só o ÚLTIMO encaminhamento conta, e o setor
+// destino só é gravado quando casa com UMA secretaria/local do cadastro.
+// Em qualquer dúvida (destino ambíguo ou sem match) nada é alterado e a
+// dúvida volta em `duvida` para o usuário decidir (WhatsApp).
+// Limites conhecidos: despachos sem verbo de encaminhamento ("para análise",
+// "aguardando retorno") não são lidos; destino de uma só palavra ("Saúde")
+// não casa — precisa do nome completo, da sigla ou do local.
+
+const RE_CARIMBO_LOCAL = /(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/g;
+const RE_ENCAMINHAMENTO = /\b(encaminhad[oa]s?|encaminhou|encaminhar|remetid[oa]s?|remeteu|remeter|redirecionad[oa]s?|transferid[oa]s?|transferiu|transferir|enviad[oa]s?|enviou|enviar|direcionad[oa]s?)\b[^.\n]{0,160}?\b(?:para|ao|à|aos|às)\s+([^\n,;]{3,120})/i;
+/** Palavras que indicam referência a um setor (para não tratar "encaminhado
+ * para análise" como encaminhamento). */
+const CUES_SETOR = ["secretaria", "setor", "departamento", "coordenadoria", "coordenacao", "divisao", "vigilancia", "ubs", "farmacia", "fundacao", "autarquia", "prefeitura", "defesa civil"];
+
+/** Divide o texto da página em eventos da linha do tempo (um por carimbo). */
+export function eventos1doc(texto) {
+  const t = String(texto || "").replace(/\r/g, "");
+  const marcas = [...t.matchAll(RE_CARIMBO_LOCAL)];
+  if (!marcas.length) return t.trim() ? [{ em: null, texto: t.trim() }] : [];
+  const eventos = [];
+  for (let i = 0; i < marcas.length; i++) {
+    const m = marcas[i];
+    const inicio = m.index + m[0].length;
+    const fim = i + 1 < marcas.length ? marcas[i + 1].index : t.length;
+    const corpo = t.slice(inicio, fim).replace(/^[*\s]+/, "").replace(/\s+$/g, "").trim();
+    if (!corpo) continue;
+    eventos.push({ em: dataBrParaIso(m[1], m[2], m[3], m[4], m[5], m[6]), texto: corpo });
+  }
+  return eventos;
+}
+
+/** Último evento que parece despacho (menciona "despacho" ou encaminha). */
+export function extrairUltimoDespachoEventos(eventos) {
+  let ultimo = null;
+  for (const ev of eventos || []) {
+    const texto = String(ev.texto || "");
+    if (texto.length < 20) continue;
+    if (/despacho/i.test(texto) || RE_ENCAMINHAMENTO.test(texto)) {
+      ultimo = texto.replace(/\s+/g, " ").trim().slice(0, 2000);
+    }
+  }
+  return ultimo;
+}
+
+/** Último encaminhamento da linha do tempo, ou null quando não há nenhum. */
+export function detectarEncaminhamentoEventos(eventos) {
+  let ultimo = null;
+  for (const ev of eventos || []) {
+    const m = String(ev.texto || "").match(RE_ENCAMINHAMENTO);
+    if (!m) continue;
+    const destino = m[2].replace(/\s+/g, " ").trim();
+    if (destino.length < 3) continue;
+    ultimo = { trecho: String(ev.texto || "").replace(/\s+/g, " ").trim().slice(0, 1000), destino, em: ev.em ?? null };
+  }
+  return ultimo;
+}
+
+const palavras = (s) => norm(s).replace(/[^a-z0-9 ]+/g, " ").split(" ").filter(Boolean);
+const ARTIGOS_INICIAIS = new Set(["a", "o", "as", "os", "ao", "aos", "a", "as", "para", "do", "da", "dos", "das", "de", "setor", "setores"]);
+function palavrasDestino(destino) {
+  const w = palavras(destino);
+  while (w.length > 1 && ARTIGOS_INICIAIS.has(w[0])) w.shift();
+  return w;
+}
+/** true se `agulha` aparece contígua em `palheiro` (arrays de palavras). */
+function sequenciaContigua(agulha, palheiro) {
+  if (!agulha.length || agulha.length > palheiro.length) return false;
+  for (let i = 0; i <= palheiro.length - agulha.length; i++) {
+    let ok = true;
+    for (let j = 0; j < agulha.length; j++) if (palheiro[i + j] !== agulha[j]) { ok = false; break; }
+    if (ok) return true;
+  }
+  return false;
+}
+/** true se `agulha` aparece em ordem (não necessariamente contígua) em `palheiro`. */
+function subsequenciaOrdenada(agulha, palheiro) {
+  let j = 0;
+  for (const p of palheiro) {
+    if (j < agulha.length && p === agulha[j]) j++;
+  }
+  return j === agulha.length;
+}
+
+function aliasesSecretaria(sec) {
+  const nome = String(sec.nome || "");
+  const out = [];
+  const n = palavras(nome);
+  if (n.length) out.push({ palavras: n, tipo: "nome" });
+  const partes = nome.split(/\s+-\s+/);
+  if (partes.length > 1) {
+    const semSigla = palavras(partes.slice(1).join(" - "));
+    if (semSigla.length) out.push({ palavras: semSigla, tipo: "nome" });
+  }
+  const sigla = norm(sec.sigla || (partes.length > 1 ? partes[0] : ""));
+  if (/^[a-z]{2,}$/.test(sigla)) out.push({ palavras: [sigla], tipo: "sigla" });
+  return out;
+}
+
+function casaAlias(alias, dw) {
+  if (alias.tipo === "sigla") return dw.includes(alias.palavras[0]);
+  if (sequenciaContigua(alias.palavras, dw)) return true;
+  // Nome abreviado no despacho ("Secretaria de Obras" para o nome completo
+  // "Secretaria de Obras e Serviços Urbanos"; "Secretaria de Saúde" para
+  // "Secretaria Municipal de Saúde"): alguma janela contígua de 2+ palavras
+  // do destino aparece em ordem no nome completo — mas a janela precisa
+  // ter ao menos uma palavra distintiva, senão "Secretaria de" casaria
+  // com qualquer secretaria.
+  const GENERICAS = new Set(["secretaria", "municipal", "de", "do", "da", "dos", "das", "e", "setor", "departamento", "divisao", "coordenadoria", "coordenacao", "servicos", "servico"]);
+  for (let len = dw.length; len >= 2; len--) {
+    for (let i = 0; i + len <= dw.length; i++) {
+      const janela = dw.slice(i, i + len);
+      if (!janela.some((w) => !GENERICAS.has(w))) continue;
+      if (subsequenciaOrdenada(janela, alias.palavras)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Casa o destino de um encaminhamento com o cadastro.
+ * @returns {{tipo:"secretaria",secretaria_id,local_id:null,nome,secretaria_nome,local_nome:null}}
+ *   | {{tipo:"local",secretaria_id,local_id,nome,secretaria_nome,local_nome}}
+ *   | {{tipo:"ambiguo",destino,candidatos:string[]}}
+ *   | {{tipo:"sem_match",destino}}
+ */
+export function casarSetorDestino(destino, secretarias, locais) {
+  const dw = palavrasDestino(destino);
+  if (!dw.length) return { tipo: "sem_match", destino };
+  const achados = [];
+  for (const sec of secretarias || []) {
+    if (aliasesSecretaria(sec).some((al) => casaAlias(al, dw))) {
+      achados.push({ kind: "secretaria", id: sec.id, secretaria_id: sec.id, nome: sec.nome });
+    }
+  }
+  for (const loc of locais || []) {
+    const al = { palavras: palavras(loc.nome), tipo: "nome" };
+    if (casaAlias(al, dw)) achados.push({ kind: "local", id: loc.id, secretaria_id: loc.secretaria_id, nome: loc.nome });
+  }
+  if (!achados.length) {
+    // Sem match: só vira dúvida quando o destino parece mesmo um setor
+    // ("encaminhado para análise" não é encaminhamento). O teste usa o
+    // destino cru (antes de cortar artigos), para "setor de Obras" contar.
+    const temCue = CUES_SETOR.some((c) => palavras(destino).join(" ").includes(c));
+    if (!temCue) return { tipo: "sem_setor", destino };
+    return { tipo: "sem_match", destino };
+  }
+  const setores = [...new Set(achados.map((a) => a.secretaria_id))];
+  if (setores.length > 1) {
+    return { tipo: "ambiguo", destino, candidatos: [...new Set(achados.map((a) => a.nome))].slice(0, 3) };
+  }
+  const secretariaId = setores[0];
+  const local = achados.find((a) => a.kind === "local");
+  const secretaria = (secretarias || []).find((s) => s.id === secretariaId);
+  if (local) {
+    return { tipo: "local", secretaria_id: secretariaId, local_id: local.id, nome: local.nome, secretaria_nome: secretaria?.nome ?? null, local_nome: local.nome };
+  }
+  return { tipo: "secretaria", secretaria_id: secretariaId, local_id: null, nome: secretaria?.nome ?? achados[0].nome, secretaria_nome: secretaria?.nome ?? null, local_nome: null };
+}
+
+/**
+ * Decide o patch de setor atual a partir da análise da página.
+ * Nunca altera o setor de registro; só grava o setor atual quando o
+ * despacho encaminha para outro setor com match confiante. Em dúvida
+ * (ambíguo ou sem match) não altera nada e devolve `duvida`.
+ * @returns {{patch: object, duvida: string|null, nome: string|null}}
+ */
+export function atualizacaoSetorAtual(protocolo, analise, secretarias, locais, agora = new Date()) {
+  const patch = {};
+  let duvida = null;
+  let nome = null;
+  const enc = analise?.encaminhamento;
+  if (enc) {
+    const casa = casarSetorDestino(enc.destino, secretarias, locais);
+    if (casa.tipo === "secretaria" || casa.tipo === "local") {
+      const secAtual = protocolo.secretaria_atual_id ?? protocolo.secretaria_id ?? null;
+      const locAtual = protocolo.local_atual_id ?? protocolo.local_id ?? null;
+      const novaSec = casa.secretaria_id;
+      const novoLoc = casa.tipo === "local" ? casa.local_id : null;
+      if (novaSec !== secAtual || novoLoc !== locAtual) {
+        patch.secretaria_atual_id = novaSec;
+        patch.local_atual_id = novoLoc;
+        patch.setor_atual_despacho = enc.trecho.slice(0, 1000);
+        patch.setor_atual_em = enc.em ?? agora.toISOString();
+        nome = casa.nome;
+      }
+    } else if (casa.tipo === "ambiguo") {
+      duvida = `Despacho ambíguo: destino "${enc.destino}" pode ser ${casa.candidatos.join(" ou ")} — setor atual não alterado.`;
+    } else if (casa.tipo === "sem_match") {
+      duvida = `Despacho sem setor certo: destino "${enc.destino}" não casou com nenhuma secretaria ou local — setor atual não alterado.`;
+    }
+    // "sem_setor" (ex.: "encaminhado para análise") não é encaminhamento: ignora.
+  }
+  if (analise?.ultimoDespacho && analise.ultimoDespacho !== (protocolo.resolucao ?? null)) {
+    patch.resolucao = analise.ultimoDespacho;
+  }
+  return { patch, duvida: duvida ? duvida.slice(0, 300) : null, nome };
 }

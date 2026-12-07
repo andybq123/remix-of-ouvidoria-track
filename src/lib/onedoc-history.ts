@@ -6,6 +6,11 @@ export type OnedocResultado = {
   situacao?: string;
   assunto_atualizado?: boolean; assunto_anterior?: string | null; assunto_novo?: string | null;
   categoria_atualizada?: boolean; categoria_anterior?: string | null; categoria_nova?: string | null;
+  /** Setor atual por despacho do 1Doc (2026-12-07). */
+  setor_atualizado?: boolean; setor_atual_anterior?: string | null; setor_atual_novo?: string | null;
+  setor_atual_nome?: string | null;
+  /** Dúvida de despacho: destino ambíguo ou sem match — setor não alterado, usuário decide. */
+  despacho_duvida?: string | null;
 };
 export type OnedocContexto = {
   escopo?: string; secretarias?: { id: string | null; nome: string }[];

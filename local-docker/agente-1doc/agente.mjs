@@ -2,7 +2,7 @@
 // com a configuração salva no sistema e confere baixa/arquivamento de cada ouvidoria.
 import { chromium } from "playwright";
 import { webcrypto as wc } from "node:crypto";
-import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, somenteCamposAgente, assuntoDoCatalogo } from "./parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, atualizacaoSetorAtual, enderecoConferencia, precisaIA, validarRespostaIA, somenteCamposAgente, assuntoDoCatalogo } from "./parse.mjs";
 import { login, lerPaginaOuvidoria } from "./sessao.mjs";
 import { resultadoConferencia } from "./resultado.mjs";
 import { limparUrl, resolverRastreio1doc } from "./url.mjs";
@@ -103,10 +103,13 @@ async function processar(job) {
       return await patch("onedoc_jobs", `id=eq.${job.id}`, { status: "concluido", mensagem: "Login no 1Doc funcionou", finalizado_em: new Date().toISOString() });
     }
     const catalogo = (await rest("assuntos?select=nome&ativo=eq.true")).map((x) => x.nome);
+    // Cadastro para casar o destino dos despachos de encaminhamento com um setor.
+    const secretarias = await rest("secretarias?select=id,nome,sigla&order=nome");
+    const locais = await rest("locais?select=id,nome,secretaria_id&order=nome");
     const ids = job.protocolo_ids || [];
     for (let i = 0; i < ids.length; i += 100) {
       const lote = ids.slice(i, i + 100);
-      const prots = await rest(`protocolos?select=id,numero,assunto,categoria,status,data_conclusao,url,endereco,latitude,longitude,secretaria_id,secretarias(nome)&id=in.(${lote.join(",")})`);
+      const prots = await rest(`protocolos?select=id,numero,assunto,categoria,status,data_conclusao,url,endereco,latitude,longitude,secretaria_id,secretaria_atual_id,local_id,local_atual_id,setor_atual_despacho,setor_atual_em,resolucao,secretarias(nome)&id=in.(${lote.join(",")})`);
       for (const p of prots) {
         const r = { id: p.id, numero: p.numero, assunto: p.assunto ?? null, secretaria_id: p.secretaria_id, secretaria_nome: p.secretarias?.nome ?? "Sem secretaria" };
         try {
@@ -128,6 +131,11 @@ async function processar(job) {
           const upd = somenteCamposAgente(atualizacaoProtocolo(p, a));
           const assunto = assuntoDoCatalogo(texto, catalogo);
           if (assunto && assunto !== p.assunto) upd.assunto = assunto;
+          // Despacho de encaminhamento (2026-12-07): registra o setor atual
+          // sem apagar o setor de registro. Em dúvida não altera nada; a
+          // dúvida vai no resultado para o usuário decidir (WhatsApp).
+          const setor = atualizacaoSetorAtual(p, a, secretarias, locais);
+          Object.assign(upd, somenteCamposAgente(setor.patch));
           // nao-sobrescrever-endereco-2026-12-04: a conferência verifica status,
           // não re-extrai endereço. Endereço e coordenadas existentes nunca são
           // sobrescritos; só preenche o que falta (endereco ausente, ou
@@ -139,10 +147,10 @@ async function processar(job) {
           await rest("rpc/aplicar_conferencia_1doc_job", { method: "POST", body: JSON.stringify({
             p_job_id: job.id,
             p_id: p.id, p_patch: somenteCamposAgente(upd),
-            p_anterior: { assunto: p.assunto, categoria: p.categoria, endereco: p.endereco, latitude: p.latitude, longitude: p.longitude, status: p.status, data_conclusao: p.data_conclusao, url: p.url },
+            p_anterior: { assunto: p.assunto, categoria: p.categoria, endereco: p.endereco, latitude: p.latitude, longitude: p.longitude, status: p.status, data_conclusao: p.data_conclusao, url: p.url, secretaria_atual_id: p.secretaria_atual_id, local_atual_id: p.local_atual_id, setor_atual_despacho: p.setor_atual_despacho, setor_atual_em: p.setor_atual_em, resolucao: p.resolucao },
           }) });
           if (upd.status) atualizados++;
-          Object.assign(r, resultadoConferencia(p, upd, a, fonte));
+          Object.assign(r, resultadoConferencia(p, upd, a, fonte, undefined, { despacho_duvida: setor.duvida, setor_atual_nome: setor.nome }));
         } catch (e) { erros++; r.verificado_em = new Date().toISOString(); r.erro = String(e?.message || e).slice(0, 200); }
         processados++;
         resultados.push(r);
@@ -152,7 +160,7 @@ async function processar(job) {
         await sleep(DELAY);
       }
     }
-    await patch("onedoc_jobs", `id=eq.${job.id}`, { status: "concluido", processados, atualizados, erros, resultados, finalizado_em: new Date().toISOString(), mensagem: `${processados} conferidas, ${resultados.filter((x) => x.endereco_atualizado).length} endereços atualizados, ${atualizados} concluídas, ${resultados.filter((x) => x.fonte === "ia").length} com IA, ${erros} com erro` });
+    await patch("onedoc_jobs", `id=eq.${job.id}`, { status: "concluido", processados, atualizados, erros, resultados, finalizado_em: new Date().toISOString(), mensagem: `${processados} conferidas, ${resultados.filter((x) => x.endereco_atualizado).length} endereços atualizados, ${atualizados} concluídas, ${resultados.filter((x) => x.setor_atualizado).length} setores atualizados por despacho, ${resultados.filter((x) => x.despacho_duvida).length} dúvidas de despacho, ${resultados.filter((x) => x.fonte === "ia").length} com IA, ${erros} com erro` });
   } catch (e) {
     await patch("onedoc_jobs", `id=eq.${job.id}`, { status: "erro", processados, atualizados, erros, resultados, mensagem: String(e?.message || e).slice(0, 300), finalizado_em: new Date().toISOString() });
   } finally {

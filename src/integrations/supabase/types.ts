@@ -639,6 +639,7 @@ export type Database = {
           lat_solicitante: number | null
           latitude: number | null
           lng_solicitante: number | null
+          local_atual_id: string | null
           local_id: string | null
           longitude: number | null
           numero: string
@@ -651,7 +652,10 @@ export type Database = {
           prorrogado: boolean
           resolucao: string | null
           responsavel_id: string | null
+          secretaria_atual_id: string | null
           secretaria_id: string | null
+          setor_atual_despacho: string | null
+          setor_atual_em: string | null
           sigilo: string
           solicitante: string | null
           status: Database["public"]["Enums"]["protocolo_status"]
@@ -684,6 +688,7 @@ export type Database = {
           lat_solicitante?: number | null
           latitude?: number | null
           lng_solicitante?: number | null
+          local_atual_id?: string | null
           local_id?: string | null
           longitude?: number | null
           numero: string
@@ -696,7 +701,10 @@ export type Database = {
           prorrogado?: boolean
           resolucao?: string | null
           responsavel_id?: string | null
+          secretaria_atual_id?: string | null
           secretaria_id?: string | null
+          setor_atual_despacho?: string | null
+          setor_atual_em?: string | null
           sigilo?: string
           solicitante?: string | null
           status?: Database["public"]["Enums"]["protocolo_status"]
@@ -729,6 +737,7 @@ export type Database = {
           lat_solicitante?: number | null
           latitude?: number | null
           lng_solicitante?: number | null
+          local_atual_id?: string | null
           local_id?: string | null
           longitude?: number | null
           numero?: string
@@ -741,7 +750,10 @@ export type Database = {
           prorrogado?: boolean
           resolucao?: string | null
           responsavel_id?: string | null
+          secretaria_atual_id?: string | null
           secretaria_id?: string | null
+          setor_atual_despacho?: string | null
+          setor_atual_em?: string | null
           sigilo?: string
           solicitante?: string | null
           status?: Database["public"]["Enums"]["protocolo_status"]
@@ -756,6 +768,13 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "protocolos_local_atual_id_fkey"
+            columns: ["local_atual_id"]
+            isOneToOne: false
+            referencedRelation: "locais"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "protocolos_local_id_fkey"
             columns: ["local_id"]
             isOneToOne: false
@@ -767,6 +786,13 @@ export type Database = {
             columns: ["responsavel_id"]
             isOneToOne: false
             referencedRelation: "secretaria_responsaveis"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "protocolos_secretaria_atual_id_fkey"
+            columns: ["secretaria_atual_id"]
+            isOneToOne: false
+            referencedRelation: "secretarias"
             referencedColumns: ["id"]
           },
           {

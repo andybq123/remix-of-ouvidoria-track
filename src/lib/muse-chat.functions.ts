@@ -128,7 +128,7 @@ export const perguntarAssistenteMuse = createServerFn({ method: "POST" })
       context.supabase
         .from("protocolos")
         .select(
-          "id,numero,tipo,categoria,assunto,status,secretaria_id,data_abertura,prorrogado,data_conclusao,url,secretarias(nome)",
+          "id,numero,tipo,categoria,assunto,status,secretaria_id,data_abertura,prorrogado,data_conclusao,url,secretarias!protocolos_secretaria_id_fkey(nome)",
         )
         .eq("triagem_pendente", false)
         .order("data_abertura", { ascending: false })
