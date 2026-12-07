@@ -157,8 +157,11 @@ export function mapearProtocoloMuse(
   };
 }
 
-const SELECT_PROTOCOLOS =
-  "id,numero,tipo,categoria,assunto,descricao,status,endereco,latitude,longitude,secretaria_id,local_id,data_abertura,data_conclusao,prorrogado,resolucao,triagem_pendente,url,onedoc_situacao,onedoc_baixado_em,onedoc_arquivado_em,onedoc_verificado_em,secretarias(nome,sigla)";
+// Os embeds precisam do hint da FK de registro: desde a migração 0047 há
+// DUAS FKs protocolos→secretarias (secretaria_id e secretaria_atual_id);
+// sem o hint o PostgREST responde PGRST201 e a API Muse inteira cai (2026-12-07).
+export const SELECT_PROTOCOLOS =
+  "id,numero,tipo,categoria,assunto,descricao,status,endereco,latitude,longitude,secretaria_id,local_id,data_abertura,data_conclusao,prorrogado,resolucao,triagem_pendente,url,onedoc_situacao,onedoc_baixado_em,onedoc_arquivado_em,onedoc_verificado_em,secretarias!protocolos_secretaria_id_fkey(nome,sigla)";
 
 export type OrdemProtocolos = "abertura" | "prazo" | "atraso";
 

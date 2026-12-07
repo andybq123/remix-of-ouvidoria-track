@@ -24,7 +24,7 @@ export function NotificationBell() {
       fetchAllPaginated((from, to) =>
         supabase
           .from("protocolos")
-          .select("id, numero, assunto, tipo, status, data_abertura, prorrogado, triagem_pendente, secretarias(sigla)")
+          .select("id, numero, assunto, tipo, status, data_abertura, prorrogado, triagem_pendente, secretarias!protocolos_secretaria_id_fkey(sigla)")
           .neq("status", "concluido")
           .eq("triagem_pendente", false)
           .order("data_abertura", { ascending: false })
@@ -53,7 +53,7 @@ export function NotificationBell() {
     setOpen(false);
     const { data } = await supabase
       .from("protocolos")
-      .select("*, secretarias(nome, sigla), locais(nome)")
+      .select("*, secretarias!protocolos_secretaria_id_fkey(nome, sigla), locais!protocolos_local_id_fkey(nome)")
       .eq("id", id)
       .maybeSingle();
     if (data) setDetail(data);

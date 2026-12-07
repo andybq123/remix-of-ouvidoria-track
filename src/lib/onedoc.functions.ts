@@ -63,7 +63,7 @@ export const enfileirarOnedoc = createServerFn({ method: "POST" })
       const { fetchAllPaginated } = await import("@/lib/fetch-all");
       const consulta = (lista?: string[]) => {
         let query = context.supabase.from("protocolos")
-          .select("id, secretaria_id, secretarias(nome)").ilike("url", "%1doc%");
+          .select("id, secretaria_id, secretarias!protocolos_secretaria_id_fkey(nome)").ilike("url", "%1doc%");
         if (!data.incluirConcluidos) query = query.neq("status", "concluido");
         if (lista) query = query.in("id", lista).eq("tipo", "ouvidoria");
         if (data.secretariaId) query = query.eq("secretaria_id", data.secretariaId);

@@ -40,7 +40,7 @@ function SemLinkPage() {
       for (let from = 0; ; from += 1000) {
         const { data, error } = await semLinkDeOutroSistema(
           supabase.from("protocolos")
-            .select("id, numero, assunto, secretarias(nome)")
+            .select("id, numero, assunto, secretarias!protocolos_secretaria_id_fkey(nome)")
             .or("url.is.null,url.eq.")
             .order("created_at", { ascending: false })
             .range(from, from + 999),

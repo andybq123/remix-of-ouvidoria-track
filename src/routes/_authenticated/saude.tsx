@@ -78,7 +78,7 @@ function SaudePage() {
       fetchAllPaginated((from, to) =>
         supabase
           .from("protocolos")
-          .select("*, secretarias(nome, sigla), locais(nome)")
+          .select("*, secretarias!protocolos_secretaria_id_fkey(nome, sigla), locais!protocolos_local_id_fkey(nome)")
           .eq("triagem_pendente", false)
           .order("data_abertura", { ascending: false })
           .range(from, to),

@@ -53,7 +53,7 @@ import { mapDepartmentOf, matchesMapDepartment, filtrarProtocolosMapa, VIGILANCI
 import { coberturaSaudeMapa, coberturaVigilanciaMapa } from "@/lib/map-health-coverage";
 
 const DASHBOARD_COLUNAS =
-  "id, numero, numero_esic, tipo, categoria, assunto, status, secretaria_id, local_id, solicitante, endereco, latitude, longitude, data_abertura, data_conclusao, data_prorrogacao, prorrogado, created_at, triagem_concluida_em, triagem_pendente, resolucao, origem, sigilo, responsavel_id, secretarias(nome, sigla, icone), locais(nome), secretaria_responsaveis(nome)";
+  "id, numero, numero_esic, tipo, categoria, assunto, status, secretaria_id, local_id, solicitante, endereco, latitude, longitude, data_abertura, data_conclusao, data_prorrogacao, prorrogado, created_at, triagem_concluida_em, triagem_pendente, resolucao, url, origem, sigilo, responsavel_id, secretarias!protocolos_secretaria_id_fkey(nome, sigla, icone), locais!protocolos_local_id_fkey(nome), secretaria_responsaveis(nome)";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({ meta: [
@@ -90,7 +90,7 @@ function Dashboard() {
     if (!p?.id) return;
     const { data } = await supabase
       .from("protocolos")
-      .select("*, secretarias(nome, sigla, icone), locais(nome)")
+      .select("*, secretarias!protocolos_secretaria_id_fkey(nome, sigla, icone), locais!protocolos_local_id_fkey(nome)")
       .eq("id", p.id)
       .maybeSingle();
     setDetail(data ? { ...p, ...data } : p);
@@ -1239,7 +1239,32 @@ function DrillDialog({
   }, [data, fSec]);
   const isAdmin = useIsAdmin();
   const ouvidorzinhoHabilitado = useOuvidorzinhoHabilitado();
-  const ids1doc = idsOuvidorias1doc((data?.items ?? []).filter((p) => !p._antigo), true);
+  // O formato compacto do dashboard (RPC dashboard_protocolos) não traz a url
+  // (volume); sem ela o filtro de links zerava e o botão mostrava (0).
+  // Busca só id+url dos itens do modal, em lotes de 500.
+  const idsModal = useMemo(
+    () => [...new Set((data?.items ?? []).filter((p) => !p._antigo && p.tipo === "ouvidoria").map((p) => p.id as string))],
+    [data],
+  );
+  const mostrarBotao = isAdmin && ouvidorzinhoHabilitado && (data?.title.startsWith("Local: ") || data?.title.startsWith("Protocolos atrasados"));
+  const { data: urlsModal } = useQuery({
+    queryKey: ["drill-urls-1doc", idsModal.join(",")],
+    queryFn: async () => {
+      const out: { id: string; url: string | null }[] = [];
+      for (let i = 0; i < idsModal.length; i += 500) {
+        const lote = idsModal.slice(i, i + 500);
+        const { data: rows, error } = await supabase.from("protocolos").select("id, url").in("id", lote);
+        if (error) throw error;
+        out.push(...((rows ?? []) as { id: string; url: string | null }[]));
+      }
+      return out;
+    },
+    enabled: mostrarBotao && idsModal.length > 0,
+  });
+  const ids1doc = useMemo(
+    () => idsOuvidorias1doc((urlsModal ?? []).map((r) => ({ id: r.id, tipo: "ouvidoria", status: "em_andamento", url: r.url })), true),
+    [urlsModal],
+  );
   const items = useMemo(() => {
     const arr = (data?.items ?? []).slice();
     // Ordena do mais atrasado (dias mais negativos) para o menos

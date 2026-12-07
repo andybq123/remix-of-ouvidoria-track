@@ -47,6 +47,12 @@ function formatarDataHoraLock(em: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? "sem horário registrado" : d.toLocaleString("pt-BR");
 }
 
+// Select do detalhe: os embeds de secretarias/locais precisam do hint da FK
+// de registro — sem ele o PostgREST responde PGRST201 (duas FKs desde a
+// migração 0047) e o diálogo mostra "Não foi possível carregar" (2026-12-07).
+export const PROTOCOLO_DETALHE_SELECT =
+  "*, secretarias!protocolos_secretaria_id_fkey(nome, sigla), locais!protocolos_local_id_fkey(nome), secretaria_atual:secretarias!protocolos_secretaria_atual_id_fkey(nome, sigla), local_atual:locais!protocolos_local_atual_id_fkey(nome)";
+
 export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenChange }: {
   protocolo: any | null;
   open: boolean;
@@ -87,7 +93,7 @@ export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenCh
     queryFn: async () => {
       const { data, error } = await supabase
         .from("protocolos")
-        .select("*, secretarias(nome, sigla), locais(nome), secretaria_atual:secretarias!protocolos_secretaria_atual_id_fkey(nome, sigla), local_atual:locais!protocolos_local_atual_id_fkey(nome)")
+        .select(PROTOCOLO_DETALHE_SELECT)
         .eq("id", protocoloProp.id)
         .maybeSingle();
       if (error) throw error;

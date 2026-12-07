@@ -20,7 +20,7 @@ export const gerarRelatorioIA = createServerFn({ method: "POST" })
 
     let q = supabase
       .from("protocolos")
-      .select("numero, numero_esic, tipo, categoria, status, assunto, descricao, solicitante, data_abertura, data_conclusao, data_prorrogacao, prorrogado, esic_prorrogacao_justificativa, secretarias(nome), locais(nome)")
+      .select("numero, numero_esic, tipo, categoria, status, assunto, descricao, solicitante, data_abertura, data_conclusao, data_prorrogacao, prorrogado, esic_prorrogacao_justificativa, secretarias!protocolos_secretaria_id_fkey(nome), locais!protocolos_local_id_fkey(nome)")
       .gte("data_abertura", `${data.ano}-01-01`)
       .lte("data_abertura", `${data.ano}-12-31`)
       .order("data_abertura", { ascending: false })
