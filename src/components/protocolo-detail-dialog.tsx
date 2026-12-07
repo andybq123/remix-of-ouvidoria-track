@@ -87,7 +87,7 @@ export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenCh
     queryFn: async () => {
       const { data, error } = await supabase
         .from("protocolos")
-        .select("*, secretarias(nome, sigla), locais(nome)")
+        .select("*, secretarias(nome, sigla), locais(nome), secretaria_atual:secretarias!protocolos_secretaria_atual_id_fkey(nome, sigla), local_atual:locais!protocolos_local_atual_id_fkey(nome)")
         .eq("id", protocoloProp.id)
         .maybeSingle();
       if (error) throw error;
@@ -100,6 +100,16 @@ export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenCh
   const protocolo = protocoloFresh ?? protocoloProp;
   const isLegacy = protocolo?.__antigo === true;
   const link1doc = urlValida1doc(protocolo?.url);
+  // Setor atual por despacho (2026-12-07): só mostra quando o despacho
+  // encaminhou a ouvidoria para outro setor (diferente do de registro).
+  const secAtualId = (protocolo as any)?.secretaria_atual_id as string | null | undefined;
+  const locAtualId = (protocolo as any)?.local_atual_id as string | null | undefined;
+  const setorAtualMudou = Boolean(
+    (secAtualId && secAtualId !== protocolo?.secretaria_id) ||
+    (locAtualId && locAtualId !== protocolo?.local_id),
+  );
+  const setorOrigemNome = [protocolo?.secretarias?.nome, protocolo?.locais?.nome].filter(Boolean).join(" · ") || "—";
+  const setorAtualNome = [(protocolo as any)?.secretaria_atual?.nome, (protocolo as any)?.local_atual?.nome].filter(Boolean).join(" · ") || "—";
 
   // Tenta reservar a triagem ao abrir; libera ao fechar
   useEffect(() => {
@@ -710,6 +720,18 @@ export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenCh
               {isLegacy && <Field label="Setor original" value={(protocolo as any).__setor ?? protocolo.assunto ?? "—"} />}
               <Field label="Solicitante" value={protocolo.solicitante ?? "—"} />
             </div>
+            {setorAtualMudou && (
+              <div className="rounded-md border border-amber-600/30 bg-amber-600/5 px-3 py-2 text-sm">
+                <div className="text-muted-foreground mb-1 font-medium">Setor atual (por despacho no 1Doc)</div>
+                <p>Registrada em: {setorOrigemNome} · Atualmente em: {setorAtualNome}</p>
+                {(protocolo as any).setor_atual_despacho && (
+                  <p className="whitespace-pre-wrap mt-1">{(protocolo as any).setor_atual_despacho}</p>
+                )}
+                {(protocolo as any).setor_atual_em && (
+                  <p className="text-xs text-muted-foreground mt-1">Despacho de {new Date((protocolo as any).setor_atual_em).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}</p>
+                )}
+              </div>
+            )}
             {(protocolo as any).resolucao && (
               <div className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
                 <div className="text-muted-foreground mb-1 font-medium">Resolução (último despacho)</div>

@@ -171,8 +171,11 @@ export type MuseTriarProtocoloBody = z.infer<typeof museTriarProtocoloBodySchema
  * e prorrogado. `url` é a exceção: o link do 1Doc só é corrigível pela
  * API (o painel não edita o link), porque links guardados errados
  * (rastreador el.1docmail.com.br ou hash antigo) fazem o agente 1Doc
- * falhar a conferência. Nenhum campo novo pode entrar aqui sem passar
- * pela allow-list da RPC aplicar_edicao_muse (migrações 0036/0038).
+ * falhar a conferência. `secretaria_atual_id`, `local_atual_id` e
+ * `setor_atual_despacho` são a segunda exceção: correção manual do setor
+ * atual por despacho (o painel só exibe; a decisão de um despacho dúbio
+ * é do usuário). Nenhum campo novo pode entrar aqui sem passar
+ * pela allow-list da RPC aplicar_edicao_muse (migrações 0036/0038/0047).
  */
 export const CAMPOS_EDITAVEIS_MUSE = [
   "endereco",
@@ -185,6 +188,11 @@ export const CAMPOS_EDITAVEIS_MUSE = [
   "secretaria_id",
   "local_id",
   "url",
+  // Setor atual por despacho (2026-12-07): correção manual do setor para onde
+  // o despacho encaminhou a ouvidoria; setor_atual_em é carimbado pela RPC.
+  "secretaria_atual_id",
+  "local_atual_id",
+  "setor_atual_despacho",
 ] as const;
 
 export type CampoEditavelMuse = (typeof CAMPOS_EDITAVEIS_MUSE)[number];
@@ -238,6 +246,9 @@ export const museEditarProtocoloBodySchema = z
     url: z.string().trim().min(1).max(2000).refine(url1docValida, {
       message: "Informe um link do 1Doc (brusque.1doc.com.br ou el.1docmail.com.br).",
     }).optional(),
+    secretaria_atual_id: z.string().uuid().nullable().optional(),
+    local_atual_id: z.string().uuid().nullable().optional(),
+    setor_atual_despacho: z.string().trim().min(1).max(1000).nullable().optional(),
   })
   .strict()
   .refine((b) => Object.keys(b).length > 0, {
@@ -288,6 +299,11 @@ const CAMPOS_RESULTADO_JOB = [
   "assunto_atualizado",
   "categoria_atualizada",
   "localizacao_atualizada",
+  // Setor atual por despacho: a conferência das atrasadas lê o job por aqui
+  // e inclui setores atualizados e dúvidas de despacho no relatório.
+  "setor_atualizado",
+  "setor_atual_nome",
+  "despacho_duvida",
 ] as const;
 
 /**

@@ -162,7 +162,7 @@ export const previsualizarImportacaoProtocolosMapa = createServerFn({ method: "P
       if (index > 0) await new Promise((resolve) => setTimeout(resolve, 1_100));
       const { data: possibleMatches, error } = await sb
         .from("protocolos")
-        .select("id, numero, assunto, endereco, latitude, longitude, origem, secretarias(nome, sigla)")
+        .select("id, numero, assunto, endereco, latitude, longitude, origem, secretarias!protocolos_secretaria_id_fkey(nome, sigla)")
         .or(buildProtocolNumberOrFilter(entry.numero))
         .limit(100);
       if (error) {

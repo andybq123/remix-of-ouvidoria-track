@@ -23,4 +23,10 @@ describe("histórico 1Doc", () => {
     const r = resultadoConferencia({ ...p, assunto: "Buraco", categoria: "solicitacao", endereco: "Rua Antiga" }, { assunto: "Demora em marcar consulta / procedimento", categoria: "reclamacao", endereco: "R. Pedro Gracher - São Luiz, Brusque" }, a, "regra");
     expect(r).toMatchObject({ assunto_atualizado: true, assunto_anterior: "Buraco", assunto_novo: "Demora em marcar consulta / procedimento", categoria_atualizada: true, categoria_anterior: "solicitacao", categoria_nova: "reclamacao", endereco_anterior: "Rua Antiga", endereco_atualizado: true });
   });
+  it("registra setor atualizado por despacho e dúvida sem alterar o setor", () => {
+    const movido = resultadoConferencia(p, { secretaria_atual_id: "saude", local_atual_id: null }, a, "regra", new Date("2026-12-07T12:00:00Z"), { setor_atual_nome: "SMS - Saúde" });
+    expect(movido).toMatchObject({ setor_atualizado: true, setor_atual_anterior: "obras", setor_atual_novo: "saude", setor_atual_nome: "SMS - Saúde", despacho_duvida: null });
+    const duvida = resultadoConferencia(p, {}, a, "regra", new Date("2026-12-07T12:00:00Z"), { despacho_duvida: "Despacho ambíguo: destino \"X\" pode ser A ou B" });
+    expect(duvida).toMatchObject({ setor_atualizado: false, despacho_duvida: "Despacho ambíguo: destino \"X\" pode ser A ou B" });
+  });
 });

@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Badge } from "@/components/ui/badge";
 import { ProtocoloDetailDialog } from "@/components/protocolo-detail-dialog";
 import { OnedocAgentButton } from "@/components/onedoc-agent-button";
+import { useOuvidorzinhoHabilitado } from "@/hooks/use-ouvidorzinho-habilitado";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { usePodeTriar } from "@/hooks/use-pode-triar";
 import { idsOuvidorias1doc } from "@/lib/onedoc-batch";
@@ -1237,6 +1238,7 @@ function DrillDialog({
     return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [data, fSec]);
   const isAdmin = useIsAdmin();
+  const ouvidorzinhoHabilitado = useOuvidorzinhoHabilitado();
   const ids1doc = idsOuvidorias1doc((data?.items ?? []).filter((p) => !p._antigo), true);
   const items = useMemo(() => {
     const arr = (data?.items ?? []).slice();
@@ -1267,11 +1269,11 @@ function DrillDialog({
             Clique em um protocolo para abrir os detalhes.
           </DialogDescription>
         </DialogHeader>
-        {isAdmin && (data?.title.startsWith("Local: ") || data?.title.startsWith("Protocolos atrasados")) && <div className="flex flex-wrap items-center gap-2">
+        {isAdmin && ouvidorzinhoHabilitado && (data?.title.startsWith("Local: ") || data?.title.startsWith("Protocolos atrasados")) && <div className="flex flex-wrap items-center gap-2">
           <OnedocAgentButton tipo="lote" protocoloIds={ids1doc} incluirConcluidos
             escopo={data.title.startsWith("Local: ") ? `local:${data.title.replace(/ \(\d+\)$/, "")}` : "atrasados"} disabled={!ids1doc.length}
-            label={`Conferir pelo 1Doc (${ids1doc.length})`}
-            confirmacao={`Conferir as ${ids1doc.length} ouvidorias com link ${data.title.startsWith("Local: ") ? "deste local" : "atrasadas"}? Assunto, categoria e endereço serão atualizados conforme o 1Doc, com histórico individual.`} />
+            label={`Conferir com o Ouvidorzinho (${ids1doc.length})`}
+            confirmacao={`Conferir com o Ouvidorzinho as ${ids1doc.length} ouvidorias com link ${data.title.startsWith("Local: ") ? "deste local" : "atrasadas"}? O Muse confere no 1Doc e atualiza assunto, categoria, endereço e o setor atual por despacho, com histórico individual.`} />
         </div>}
         {data?.comFiltros && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

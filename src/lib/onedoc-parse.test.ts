@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA } from "../../local-docker/agente-1doc/parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual } from "../../local-docker/agente-1doc/parse.mjs";
 
 const EXEMPLO = `17/09/2026 14:16:49
 
@@ -76,6 +76,10 @@ describe("agente 1Doc protege a ouvidoria", () => {
     const u = somenteCamposAgente({ secretaria_id: "x", endereco: "Rua A", status: "concluido" });
     expect(u).toEqual({ endereco: "Rua A", status: "concluido" });
   });
+  it("grava setor atual por despacho, mas nunca a secretaria de registro", () => {
+    const u = somenteCamposAgente({ secretaria_id: "x", secretaria_atual_id: "y", local_atual_id: "z", setor_atual_despacho: "encaminhado", setor_atual_em: "2026-12-05T12:00:00.000Z", resolucao: "último despacho" });
+    expect(u).toEqual({ secretaria_atual_id: "y", local_atual_id: "z", setor_atual_despacho: "encaminhado", setor_atual_em: "2026-12-05T12:00:00.000Z", resolucao: "último despacho" });
+  });
   it("lê o assunto pelo catálogo, o nome mais longo vence", () => {
     const cat = ["Buraco", "Buraco na via", "Iluminação pública"];
     expect(assuntoDoCatalogo("Assunto: BURACO NA VIA", cat)).toBe("Buraco na via");
@@ -139,5 +143,102 @@ describe("conferência não sobrescreve endereço+coordenadas", () => {
   });
   it("sem endereço e sem extraído não mexe em nada", () => {
     expect(enderecoConferencia({ endereco: null, latitude: null, longitude: null }, {})).toEqual({ patch: {}, geocodificar: null });
+  });
+});
+
+describe("despacho de encaminhamento e setor atual", () => {
+  const SECRETARIAS = [
+    { id: "sec-sosu", nome: "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS", sigla: "SOSU" },
+    { id: "sec-sms", nome: "SMS - SECRETARIA MUNICIPAL DE SAÚDE", sigla: "SMS" },
+    { id: "sec-setram", nome: "SETRAM - SECRETARIA DE TRÂNSITO E MOBILIDADE", sigla: "SETRAM" },
+  ];
+  const LOCAIS = [
+    { id: "loc-vig", nome: "Vigilância Sanitária", secretaria_id: "sec-sms" },
+    { id: "loc-ubs-centro", nome: "UBS Centro", secretaria_id: "sec-sms" },
+  ];
+  // Caso do usuário (07/12/2026): aberta na Vigilância, despacho constata
+  // problema de tubulação e encaminha para Obras.
+  const PAGINA_DESPACHO = `Ouvidoria 4.100/2026
+Assunto: Condição sanitária irregular
+Finalidade: Reclamação
+Endereço: R. Teste, 100 - Centro, Brusque - SC, 88350-000, Brasil. . CEP: 88350-000
+05/12/2026 09:12:00
+
+**************************** SMS - VIGILÂNCIA SANITÁRIA encaminhou para a Secretaria de Obras e Serviços Urbanos, pois o problema é de tubulação.`;
+  const VIGILANCIA = { secretaria_id: "sec-sms", local_id: "loc-vig", secretaria_atual_id: null, local_atual_id: null, resolucao: null };
+
+  it("divide a página em eventos da linha do tempo", () => {
+    const ev = eventos1doc(PAGINA_DESPACHO);
+    expect(ev).toHaveLength(1);
+    expect(ev[0].em).toBe("2026-12-05T12:12:00.000Z");
+    expect(ev[0].texto).toContain("tubulação");
+  });
+  it("detecta o último encaminhamento e o destino", () => {
+    const enc = detectarEncaminhamentoEventos(eventos1doc(PAGINA_DESPACHO));
+    expect(enc?.destino).toBe("a Secretaria de Obras e Serviços Urbanos");
+    expect(enc?.em).toBe("2026-12-05T12:12:00.000Z");
+    expect(enc?.trecho).toContain("tubulação");
+  });
+  it("extrai o último despacho para a Resolução", () => {
+    expect(extrairUltimoDespachoEventos(eventos1doc(PAGINA_DESPACHO))).toContain("encaminhou para a Secretaria de Obras");
+    expect(extrairUltimoDespachoEventos(eventos1doc("17/09/2026 14:16:49\n\n**** SETA - OUV deu baixa."))).toBeNull();
+  });
+  it("casa o destino com a secretaria pelo nome completo, abreviado e pela sigla", () => {
+    expect(casarSetorDestino("a Secretaria de Obras e Serviços Urbanos", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-sosu" });
+    expect(casarSetorDestino("Secretaria de Obras", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-sosu" });
+    expect(casarSetorDestino("SOSU", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-sosu" });
+    expect(casarSetorDestino("Secretaria de Saúde", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-sms" });
+  });
+  it("casa o destino com o local e deriva a secretaria dele", () => {
+    expect(casarSetorDestino("Vigilância Sanitária", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "local", local_id: "loc-vig", secretaria_id: "sec-sms" });
+  });
+  it("dois setores no destino é ambíguo", () => {
+    const casa = casarSetorDestino("Secretaria de Obras e Secretaria de Trânsito e Mobilidade", SECRETARIAS, LOCAIS);
+    expect(casa.tipo).toBe("ambiguo");
+    expect((casa as any).candidatos).toHaveLength(2);
+  });
+  it("destino sem setor certo vira dúvida, e 'para análise' nem é encaminhamento", () => {
+    expect(casarSetorDestino("Secretaria de Coisas", SECRETARIAS, LOCAIS).tipo).toBe("sem_match");
+    expect(casarSetorDestino("análise", SECRETARIAS, LOCAIS).tipo).toBe("sem_setor");
+  });
+  it("Vigilância -> Obras grava o setor atual sem apagar o de registro", () => {
+    const analise = analisarTexto1doc(PAGINA_DESPACHO);
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.nome).toBe("SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS");
+    expect(r.patch).toMatchObject({
+      secretaria_atual_id: "sec-sosu",
+      local_atual_id: null,
+      setor_atual_em: "2026-12-05T12:12:00.000Z",
+    });
+    expect(r.patch.setor_atual_despacho).toContain("tubulação");
+    expect(r.patch.resolucao).toContain("encaminhou para a Secretaria de Obras");
+  });
+  it("encaminhamento para o mesmo setor não grava nada", () => {
+    const analise = analisarTexto1doc(PAGINA_DESPACHO.replace("Secretaria de Obras e Serviços Urbanos", "Vigilância Sanitária"));
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+    expect(r.patch.local_atual_id).toBeUndefined();
+  });
+  it("destino ambíguo não altera o setor e devolve a dúvida", () => {
+    const texto = PAGINA_DESPACHO.replace("a Secretaria de Obras e Serviços Urbanos", "a Secretaria de Obras e a Secretaria de Trânsito e Mobilidade");
+    const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+    expect(r.duvida).toContain("ambíguo");
+  });
+  it("'encaminhado para análise' não gera patch nem dúvida", () => {
+    const texto = PAGINA_DESPACHO.replace("encaminhou para a Secretaria de Obras e Serviços Urbanos, pois o problema é de tubulação.", "encaminhou para análise.");
+    const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+    expect(r.duvida).toBeNull();
+  });
+  it("segundo encaminhamento vence o primeiro (setor atual é o último)", () => {
+    const texto = `${PAGINA_DESPACHO}
+06/12/2026 08:00:00
+
+**************************** SOSU encaminhou para Vigilância Sanitária.`;
+    const r = atualizacaoSetorAtual({ secretaria_id: "sec-sosu", local_id: null, secretaria_atual_id: null, local_atual_id: null, resolucao: null }, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sms", local_atual_id: "loc-vig" });
   });
 });
