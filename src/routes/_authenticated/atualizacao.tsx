@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CircleCheck, CircleX, Loader2, RefreshCw } from "lucide-react";
+import { CircleCheck, CircleX, Info, Loader2, RefreshCw } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -9,7 +9,17 @@ import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { ATUALIZACAO_ATUAL_KEY } from "@/components/atualizacao-overlay";
+import { AtualizacaoPassos } from "@/components/atualizacao-passos";
 import { estadoAtualizacao } from "@/lib/atualizacao-estado";
+
+const O_QUE_O_SISTEMA_FAZ = [
+  "Recebe as manifestações da Ouvidoria — reclamações, solicitações, denúncias, elogios, sugestões e pedidos de informação (e-SIC).",
+  "A triagem encaminha cada ouvidoria à secretaria e ao local responsável.",
+  "O Ouvidorzinho confere as ouvidorias no 1Doc e mantém status, categoria e endereço atualizados.",
+  "O painel mostra os mapas de Saúde, Vigilância e Obras e os protocolos atrasados.",
+  "O BI consolida os números da Ouvidoria para relatórios e transparência.",
+  "O backup automático protege os dados da Ouvidoria.",
+];
 
 export const Route = createFileRoute("/_authenticated/atualizacao")({
   head: () => ({
@@ -108,16 +118,20 @@ function AtualizacaoPage() {
           </Button>
 
           {atual && (
-            <div className="space-y-2 rounded-md border p-4">
-              <div className="flex items-center justify-between text-sm">
+            <div className="space-y-3 rounded-md border p-4">
+              <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="font-medium">
                   {atual.status === "pendente"
                     ? "Aguardando o serviço da VPS…"
                     : `Etapa ${atual.etapa}/${atual.etapas_total} — ${NOMES_ETAPAS[atual.etapa - 1] ?? "Atualizando"}`}
                 </span>
-                <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                <span className="flex items-center gap-2">
+                  <span className="text-2xl font-extrabold tabular-nums tracking-tight">{Math.round((atual.etapa / atual.etapas_total) * 100)}%</span>
+                  <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                </span>
               </div>
-              <Progress value={(atual.etapa / atual.etapas_total) * 100} />
+              <Progress value={(atual.etapa / atual.etapas_total) * 100} className="h-3 [&>div]:bg-gradient-to-r [&>div]:from-primary [&>div]:to-emerald-500" />
+              <AtualizacaoPassos nomes={NOMES_ETAPAS} etapa={atual.etapa} etapasTotal={atual.etapas_total} concluido={false} />
               {atual.mensagem && <p className="text-xs text-muted-foreground">{atual.mensagem}</p>}
               {estado?.podeCancelar && (
                 <div className="space-y-2">
@@ -131,6 +145,18 @@ function AtualizacaoPage() {
               {estado?.semResposta && <p className="text-xs text-destructive">A VPS está há mais de 3 minutos sem responder. A atualização pode continuar no servidor; não inicie outra antes de conferir o serviço.</p>}
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base"><Info className="h-4 w-4" /> O que o OuviDesk faz</CardTitle>
+          <CardDescription>Sistema de gestão da Ouvidoria Municipal de Brusque.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+            {O_QUE_O_SISTEMA_FAZ.map(f => <li key={f}>{f}</li>)}
+          </ul>
         </CardContent>
       </Card>
 
