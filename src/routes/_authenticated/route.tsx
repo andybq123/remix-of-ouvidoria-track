@@ -339,9 +339,6 @@ function WorkspaceLayout({
               <div className="min-w-0">
                 <div className="truncate text-sm font-bold">Ouvidoria de Brusque</div>
               </div>
-              <span className="workspace-brand-mark" aria-hidden="true">
-                S
-              </span>
             </div>
 
             <nav aria-label="Navegação principal" className="workspace-nav">
