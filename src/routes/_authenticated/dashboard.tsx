@@ -1241,7 +1241,9 @@ function DrillDialog({
   const ouvidorzinhoHabilitado = useOuvidorzinhoHabilitado();
   // O formato compacto do dashboard (RPC dashboard_protocolos) não traz a url
   // (volume); sem ela o filtro de links zerava e o botão mostrava (0).
-  // Busca só id+url dos itens do modal, em lotes de 500.
+  // Busca só id+url dos itens do modal, em lotes de 100: com 315 ids a URL
+  // passa de 11 KB e o proxy devolve 414 (testado 2026-12-07); 100 ids ficam
+  // em ~3,9 KB, abaixo do limite.
   const idsModal = useMemo(
     () => [...new Set((data?.items ?? []).filter((p) => !p._antigo && p.tipo === "ouvidoria").map((p) => p.id as string))],
     [data],
@@ -1251,8 +1253,8 @@ function DrillDialog({
     queryKey: ["drill-urls-1doc", idsModal.join(",")],
     queryFn: async () => {
       const out: { id: string; url: string | null }[] = [];
-      for (let i = 0; i < idsModal.length; i += 500) {
-        const lote = idsModal.slice(i, i + 500);
+      for (let i = 0; i < idsModal.length; i += 100) {
+        const lote = idsModal.slice(i, i + 100);
         const { data: rows, error } = await supabase.from("protocolos").select("id, url").in("id", lote);
         if (error) throw error;
         out.push(...((rows ?? []) as { id: string; url: string | null }[]));
