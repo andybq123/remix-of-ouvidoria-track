@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { aiChat } from "./ai-chat.server";
-import { categoriaDoProtocolo } from "./prazo";
+import { categoriaRelatorio } from "./categorias-relatorio";
 
 const Input = z.object({
   secretariaId: z.string().uuid().nullable().optional(),
@@ -53,7 +53,7 @@ export const gerarRelatorioIA = createServerFn({ method: "POST" })
     const porLocal: Record<string, number> = {};
     const porMes: Record<string, number> = {};
     (rows ?? []).forEach((p: any) => {
-      const categoria = categoriaDoProtocolo(p.tipo, p.categoria);
+      const categoria = categoriaRelatorio(p.tipo, p.categoria);
       porCategoria[categoria] = (porCategoria[categoria] ?? 0) + 1;
       porStatus[p.status] = (porStatus[p.status] ?? 0) + 1;
       const lname = p.locais?.nome ?? "—";
@@ -68,7 +68,7 @@ export const gerarRelatorioIA = createServerFn({ method: "POST" })
       numero_esic: p.numero_esic,
       data: p.data_abertura,
       tipo: p.tipo,
-      categoria: categoriaDoProtocolo(p.tipo, p.categoria),
+      categoria: categoriaRelatorio(p.tipo, p.categoria),
       status: p.status,
       assunto: p.assunto,
       local: p.locais?.nome ?? null,

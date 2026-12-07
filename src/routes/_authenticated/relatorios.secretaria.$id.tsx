@@ -1,3 +1,4 @@
+import { CATEGORIAS_RELATORIO, categoriaRelatorio, rotuloCategoriaRelatorio } from "@/lib/categorias-relatorio";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
@@ -9,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ArrowLeft, Download, FileText } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 import { ChartTooltipContent } from "@/components/chart-tooltip";
-import { CATEGORIAS, situacaoProtocolo, formatDate, categoriaLabel, categoriaDoProtocolo, PRAZOS, type TipoProtocolo } from "@/lib/prazo";
+import { situacaoProtocolo, formatDate, PRAZOS, type TipoProtocolo } from "@/lib/prazo";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { fetchAllPaginated } from "@/lib/fetch-all";
@@ -139,9 +140,9 @@ function SecretariaRelatorio() {
   }, [protocolos]);
 
   const categoriaData = useMemo(() =>
-    CATEGORIAS.map(c => ({
+    CATEGORIAS_RELATORIO.map(c => ({
       name: c.label,
-      value: protocolos.filter(p => categoriaDoProtocolo(p.tipo, p.categoria) === c.value).length,
+      value: protocolos.filter(p => categoriaRelatorio(p.tipo, p.categoria) === c.value).length,
     })).filter(d => d.value > 0)
   , [protocolos]);
 
@@ -187,8 +188,8 @@ function SecretariaRelatorio() {
 
   const crossTab = useMemo(() => {
     const map = new Map(locais.map((l: any) => [l.id, l.nome]));
-    const rows = CATEGORIAS.map(c => {
-      const filtered = protocolos.filter(p => categoriaDoProtocolo(p.tipo, p.categoria) === c.value);
+    const rows = CATEGORIAS_RELATORIO.map(c => {
+      const filtered = protocolos.filter(p => categoriaRelatorio(p.tipo, p.categoria) === c.value);
       const porLocal: Record<string, number> = {};
       let concluidos = 0, abertos = 0, vencidos = 0;
       filtered.forEach(p => {
@@ -270,7 +271,7 @@ function SecretariaRelatorio() {
         p.numero_esic ?? "",
         formatDate(p.data_abertura),
         PRAZOS[p.tipo as TipoProtocolo]?.label ?? p.tipo,
-        categoriaLabel(categoriaDoProtocolo(p.tipo, p.categoria)),
+        rotuloCategoriaRelatorio(categoriaRelatorio(p.tipo, p.categoria)),
         (p.assunto ?? "").slice(0, 50),
         p.status,
         p.status === "concluido" ? "Concluído" : (p._s.situacao === "vencido" ? `Atrasado ${Math.abs(p._s.dias)}d` : `${p._s.dias}d restantes`),
@@ -639,7 +640,7 @@ function SecretariaRelatorio() {
                       <div>{p.assunto}</div>
                     </td>
                     <td className="py-2 px-2 text-xs">{PRAZOS[p.tipo as TipoProtocolo]?.label ?? p.tipo}</td>
-                    <td className="py-2 px-2 text-xs">{categoriaLabel(categoriaDoProtocolo(p.tipo, p.categoria))}</td>
+                    <td className="py-2 px-2 text-xs">{rotuloCategoriaRelatorio(categoriaRelatorio(p.tipo, p.categoria))}</td>
                     <td className="py-2 px-2 text-xs">{formatDate(p.data_abertura)}</td>
                     <td className="py-2 px-2 text-xs"><Badge variant="outline">{p.status}</Badge></td>
                     <td className="py-2 px-2 text-xs text-right">
