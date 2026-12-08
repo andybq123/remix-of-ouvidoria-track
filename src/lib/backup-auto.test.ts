@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   BACKUP_ALERTA_JANELA_MS,
+  autenticacaoDriveAtiva,
   backupVencido,
   deveMostrarAlertaBackup,
   escolherParaApagar,
@@ -8,6 +9,7 @@ import {
   intervaloLabel,
   motivoAlertaBackup,
   validarBackupConfig,
+  validarDriveOauthToken,
   type BackupConfigForm,
 } from "./backup-auto";
 
@@ -25,6 +27,7 @@ function configBase(over: Partial<BackupConfigForm> = {}): BackupConfigForm {
     drive_pasta_url: "",
     drive_sa_email: null,
     tem_sa_json: false,
+    tem_oauth_token: false,
     destino_s3: false,
     s3_endpoint: "",
     s3_bucket: "",
@@ -126,12 +129,34 @@ describe("validarBackupConfig", () => {
       validarBackupConfig(configBase({ destino_vps: false })),
     ).toContain("Ative ao menos um destino (pasta na VPS, Google Drive ou S3).");
   });
-  it("Drive exige link válido e conta de serviço", () => {
+  it("Drive exige link válido e alguma autenticação (conta de serviço ou OAuth)", () => {
     const erros = validarBackupConfig(
       configBase({ destino_drive: true, drive_pasta_url: "https://drive.google.com/drive/home" }),
     );
     expect(erros).toContain("Informe o link da pasta do Google Drive.");
-    expect(erros).toContain("Envie o JSON da conta de serviço do Google Drive.");
+    expect(erros).toContain("Envie o JSON da conta de serviço ou o token OAuth do Google Drive.");
+  });
+  it("Drive aceita só o token OAuth, sem conta de serviço", () => {
+    expect(
+      validarBackupConfig(
+        configBase({
+          destino_drive: true,
+          drive_pasta_url: "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWx",
+          tem_oauth_token: true,
+        }),
+      ),
+    ).toEqual([]);
+  });
+  it("Drive aceita só a conta de serviço, sem OAuth", () => {
+    expect(
+      validarBackupConfig(
+        configBase({
+          destino_drive: true,
+          drive_pasta_url: "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWx",
+          tem_sa_json: true,
+        }),
+      ),
+    ).toEqual([]);
   });
   it("S3 exige endpoint, bucket e chaves", () => {
     const erros = validarBackupConfig(configBase({ destino_s3: true }));
@@ -152,6 +177,54 @@ describe("validarBackupConfig", () => {
     expect(validarBackupConfig(configBase({ habilitado: false, destino_vps: false }))).toEqual(
       [],
     );
+  });
+});
+
+describe("validarDriveOauthToken", () => {
+  const TOKEN_VALIDO = {
+    access_token: "ya29.teste",
+    token_type: "Bearer",
+    refresh_token: "1//teste",
+    expiry: "2026-12-07T18:00:00Z",
+  };
+  it("aceita o JSON do `rclone authorize`", () => {
+    expect(validarDriveOauthToken(TOKEN_VALIDO)).toBeNull();
+  });
+  it("aceita access_token vencido (o rclone renova com o refresh_token)", () => {
+    expect(
+      validarDriveOauthToken({ ...TOKEN_VALIDO, expiry: "2026-01-01T00:00:00Z" }),
+    ).toBeNull();
+  });
+  it("rejeita JSON que não é objeto", () => {
+    expect(validarDriveOauthToken(null)).toBe("O token OAuth não é um JSON válido.");
+    expect(validarDriveOauthToken("texto")).toBe("O token OAuth não é um JSON válido.");
+    expect(validarDriveOauthToken([TOKEN_VALIDO])).toBe("O token OAuth não é um JSON válido.");
+  });
+  it("rejeita token sem cada campo obrigatório", () => {
+    const { access_token: _a, ...semAccess } = TOKEN_VALIDO;
+    expect(validarDriveOauthToken(semAccess)).toBe("O token OAuth não tem access_token.");
+    const { refresh_token: _r, ...semRefresh } = TOKEN_VALIDO;
+    expect(validarDriveOauthToken(semRefresh)).toBe("O token OAuth não tem refresh_token.");
+    const { token_type: _t, ...semTipo } = TOKEN_VALIDO;
+    expect(validarDriveOauthToken(semTipo)).toBe("O token OAuth não tem token_type.");
+    const { expiry: _e, ...semExpiry } = TOKEN_VALIDO;
+    expect(validarDriveOauthToken(semExpiry)).toBe("O token OAuth não tem expiry válido.");
+    expect(validarDriveOauthToken({ ...TOKEN_VALIDO, expiry: "ontem" })).toBe(
+      "O token OAuth não tem expiry válido.",
+    );
+  });
+});
+
+describe("autenticacaoDriveAtiva", () => {
+  it("OAuth prevalece sobre a conta de serviço", () => {
+    expect(autenticacaoDriveAtiva({ tem_sa_json: true, tem_oauth_token: true })).toBe("oauth");
+  });
+  it("conta de serviço vale sozinha; sem nenhuma, null", () => {
+    expect(autenticacaoDriveAtiva({ tem_sa_json: true, tem_oauth_token: false })).toBe(
+      "service_account",
+    );
+    expect(autenticacaoDriveAtiva({ tem_sa_json: false, tem_oauth_token: true })).toBe("oauth");
+    expect(autenticacaoDriveAtiva({ tem_sa_json: false, tem_oauth_token: false })).toBeNull();
   });
 });
 

@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +15,8 @@ import {
   getBackupAutoConfig, listarBackupRuns, salvarBackupAutoConfig, solicitarBackupAgora,
 } from "@/lib/backup-auto.functions";
 import {
-  BACKUP_INTERVALOS_HORAS, intervaloLabel, validarBackupConfig, type BackupConfigForm,
+  BACKUP_INTERVALOS_HORAS, autenticacaoDriveAtiva, intervaloLabel, validarBackupConfig,
+  validarDriveOauthToken, type BackupConfigForm,
 } from "@/lib/backup-auto";
 
 function formatarTamanho(bytes: number | null): string {
@@ -36,8 +38,8 @@ function dataBR(iso: string | null): string {
  * executa quando o backup está vencido ou foi solicitado aqui). Esta
  * tela grava a configuração (destinos, intervalo, retenção) e mostra
  * o histórico das execuções. Os segredos nunca voltam do servidor:
- * o JSON da conta de serviço e a chave secreta do S3 só são enviados
- * quando trocados.
+ * o JSON da conta de serviço, o token OAuth do Drive e a chave secreta
+ * do S3 só são enviados quando trocados.
  */
 export function BackupAutomaticoCard() {
   const qc = useQueryClient();
@@ -66,6 +68,10 @@ export function BackupAutomaticoCard() {
   const [saJson, setSaJson] = useState<unknown>(null);
   const [saEmailNovo, setSaEmailNovo] = useState("");
   const [saRemovido, setSaRemovido] = useState(false);
+  const [oauthToken, setOauthToken] = useState<unknown>(null);
+  const [oauthTexto, setOauthTexto] = useState("");
+  const [oauthRemovido, setOauthRemovido] = useState(false);
+  const [oauthMostrar, setOauthMostrar] = useState(false);
   const [destinoS3, setDestinoS3] = useState(false);
   const [s3Endpoint, setS3Endpoint] = useState("");
   const [s3Bucket, setS3Bucket] = useState("");
@@ -94,6 +100,7 @@ export function BackupAutomaticoCard() {
     setS3Prefixo(config.s3_prefixo);
     setS3Access(config.s3_access_key);
     setSaJson(null); setSaEmailNovo(""); setSaRemovido(false);
+    setOauthToken(null); setOauthTexto(""); setOauthRemovido(false); setOauthMostrar(false);
     setS3Secret(""); setS3SecretRemovido(false);
   }, [config]);
 
@@ -115,14 +122,28 @@ export function BackupAutomaticoCard() {
     }
   }
 
+  function carregarOauth() {
+    try {
+      const obj = JSON.parse(oauthTexto);
+      const erro = validarDriveOauthToken(obj);
+      if (erro) throw new Error(erro);
+      setOauthToken(obj); setOauthRemovido(false); setOauthMostrar(false);
+      toast.success("Token OAuth carregado.", { description: "Será salvo ao clicar em Salvar configuração." });
+    } catch (e: any) {
+      toast.error(`Token inválido: ${e.message}`);
+    }
+  }
+
   async function salvarConfig() {
     const temSa = (!!config?.tem_sa_json && !saRemovido) || saJson !== null;
+    const temOauth = (!!config?.tem_oauth_token && !oauthRemovido) || oauthToken !== null;
     const temSecret = (!!config?.tem_s3_secret && !s3SecretRemovido) || s3Secret.trim().length > 0;
     const form: BackupConfigForm = {
       habilitado, intervalo_horas: Number(intervalo), manter_copias: Number(manter),
       destino_vps: destinoVps, vps_pasta: vpsPasta,
       destino_drive: destinoDrive, drive_pasta_url: driveUrl,
       drive_sa_email: saEmailNovo || config?.drive_sa_email || null, tem_sa_json: temSa,
+      tem_oauth_token: temOauth,
       destino_s3: destinoS3, s3_endpoint: s3Endpoint, s3_bucket: s3Bucket,
       s3_regiao: s3Regiao, s3_prefixo: s3Prefixo, s3_access_key: s3Access,
       tem_s3_secret: temSecret,
@@ -138,6 +159,8 @@ export function BackupAutomaticoCard() {
           destino_drive: destinoDrive, drive_pasta_url: driveUrl.trim(),
           ...(saJson !== null ? { drive_sa_json: saJson } : {}),
           limpar_drive_sa: saRemovido,
+          ...(oauthToken !== null ? { drive_oauth_token: oauthToken } : {}),
+          limpar_drive_oauth: oauthRemovido,
           destino_s3: destinoS3, s3_endpoint: s3Endpoint.trim(), s3_bucket: s3Bucket.trim(),
           s3_regiao: s3Regiao.trim(), s3_prefixo: s3Prefixo.trim(),
           s3_access_key: s3Access.trim(),
@@ -169,6 +192,9 @@ export function BackupAutomaticoCard() {
   }
 
   const emAndamento = runs?.[0]?.status === "em_andamento";
+  const temSaAgora = (!!config?.tem_sa_json && !saRemovido) || saJson !== null;
+  const temOauthAgora = (!!config?.tem_oauth_token && !oauthRemovido) || oauthToken !== null;
+  const authDrive = autenticacaoDriveAtiva({ tem_sa_json: temSaAgora, tem_oauth_token: temOauthAgora });
   const ultimoOk = config?.ultimo_ok ?? null;
   const proximo = ultimoOk
     ? new Date(new Date(ultimoOk).getTime() + Number(intervalo) * 60 * 60 * 1000)
@@ -232,10 +258,17 @@ export function BackupAutomaticoCard() {
           <label className="flex items-center gap-2 cursor-pointer">
             <Switch checked={destinoDrive} onCheckedChange={setDestinoDrive} />
             <Cloud className="h-4 w-4" />
-            <span className="font-medium">Google Drive (conta de serviço)</span>
+            <span className="font-medium">Google Drive</span>
           </label>
           {destinoDrive && (
             <div className="space-y-3 pl-8">
+              {authDrive === "oauth" ? (
+                <Badge variant="secondary">Autenticação ativa: OAuth — conta Google do usuário</Badge>
+              ) : authDrive === "service_account" ? (
+                <Badge variant="secondary">Autenticação ativa: conta de serviço</Badge>
+              ) : (
+                <p className="text-sm text-muted-foreground">Nenhuma autenticação configurada — envie a conta de serviço ou o token OAuth abaixo.</p>
+              )}
               <div className="space-y-2">
                 <Label>Link da pasta do Drive</Label>
                 <Input value={driveUrl} onChange={(e) => setDriveUrl(e.target.value)} placeholder="https://drive.google.com/drive/folders/..." />
@@ -266,6 +299,47 @@ export function BackupAutomaticoCard() {
                 <p className="text-xs text-muted-foreground">
                   Crie a conta de serviço no Google Cloud, compartilhe a pasta do Drive com o e-mail dela
                   (só leitura/escrita na pasta) e envie o arquivo JSON aqui. O backup vai para a pasta informada.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label>Token OAuth (conta Google do usuário)</Label>
+                {(config?.tem_oauth_token && !oauthRemovido && oauthToken === null && !oauthMostrar) ? (
+                  <div className="flex items-center gap-2 text-sm">
+                    <Badge variant="secondary">Token OAuth configurado</Badge>
+                    <Button variant="ghost" size="sm" onClick={() => { setOauthRemovido(true); }}>
+                      <Trash2 className="h-4 w-4 mr-1" /> Remover
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setOauthMostrar(true)}>Trocar token</Button>
+                  </div>
+                ) : oauthToken !== null ? (
+                  <div className="flex items-center gap-2 text-sm">
+                    <Badge variant="secondary">Novo token carregado</Badge>
+                    <Button variant="ghost" size="sm" onClick={() => { setOauthToken(null); setOauthTexto(""); }}>
+                      <Trash2 className="h-4 w-4 mr-1" /> Descartar
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <Textarea
+                      value={oauthTexto}
+                      onChange={(e) => setOauthTexto(e.target.value)}
+                      placeholder='{"access_token":"...","token_type":"Bearer","refresh_token":"...","expiry":"..."}'
+                      rows={3}
+                      className="font-mono text-xs"
+                    />
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" onClick={carregarOauth}>Validar e carregar token</Button>
+                      {oauthMostrar && (
+                        <Button variant="ghost" size="sm" onClick={() => { setOauthMostrar(false); setOauthTexto(""); }}>Cancelar</Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  Recomendado: a conta de serviço não tem cota de armazenamento no Drive e o envio falha.
+                  No seu computador, instale o rclone e rode <code className="font-mono">rclone authorize &quot;drive&quot;</code>,
+                  autorize com a sua conta Google e cole aqui o JSON exibido. O token dá acesso ao seu Drive —
+                  trate como segredo. Quando as duas autenticações estiverem configuradas, o OAuth prevalece.
                 </p>
               </div>
             </div>

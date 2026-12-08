@@ -5,6 +5,7 @@ import {
   deveMostrarAlertaBackup,
   motivoAlertaBackup,
   validarBackupConfig,
+  validarDriveOauthToken,
   type BackupConfigForm,
 } from "@/lib/backup-auto";
 
@@ -15,8 +16,9 @@ import {
  * para anon/authenticated: todo acesso passa pelo client de serviço
  * (adminComAutor, com o cabeçalho de ator de serviço), como os demais
  * fluxos de serviço do sistema. Os segredos (JSON da conta de serviço
- * do Drive, chave secreta do S3) nunca voltam para o cliente: o painel
- * recebe só os flags tem_sa_json/tem_s3_secret e o e-mail da conta.
+ * do Drive, token OAuth do Drive, chave secreta do S3) nunca voltam para
+ * o cliente: o painel recebe só os flags tem_sa_json/tem_oauth_token/
+ * tem_s3_secret e o e-mail da conta.
  */
 
 async function assertAdmin(context: any) {
@@ -44,6 +46,7 @@ type BackupConfigRow = {
   drive_pasta_url: string | null;
   drive_sa_json: unknown;
   drive_sa_email: string | null;
+  drive_oauth_token: unknown;
   destino_s3: boolean;
   s3_endpoint: string | null;
   s3_bucket: string | null;
@@ -65,6 +68,7 @@ const CONFIG_VAZIA: BackupConfigRow = {
   drive_pasta_url: null,
   drive_sa_json: null,
   drive_sa_email: null,
+  drive_oauth_token: null,
   destino_s3: false,
   s3_endpoint: null,
   s3_bucket: null,
@@ -108,6 +112,7 @@ function sanitizar(row: BackupConfigRow, ultimoOk: string | null, solicitacaoPen
     drive_pasta_url: row.drive_pasta_url ?? "",
     drive_sa_email: row.drive_sa_email,
     tem_sa_json: !!row.drive_sa_json,
+    tem_oauth_token: !!row.drive_oauth_token,
     destino_s3: row.destino_s3,
     s3_endpoint: row.s3_endpoint ?? "",
     s3_bucket: row.s3_bucket ?? "",
@@ -144,6 +149,9 @@ const SalvarSchema = z.object({
   // JSON da conta de serviço, quando enviado (objeto já decodificado).
   drive_sa_json: z.unknown().optional(),
   limpar_drive_sa: z.boolean().optional(),
+  // Token OAuth do Drive, quando enviado (objeto já decodificado).
+  drive_oauth_token: z.unknown().optional(),
+  limpar_drive_oauth: z.boolean().optional(),
   destino_s3: z.boolean(),
   s3_endpoint: z.string().max(500),
   s3_bucket: z.string().max(200),
@@ -185,6 +193,14 @@ export const salvarBackupAutoConfig = createServerFn({ method: "POST" })
       driveSaEmail = validarServiceAccount(data.drive_sa_json);
       driveSaJson = data.drive_sa_json;
     }
+    let driveOauthToken: unknown = atual.drive_oauth_token;
+    if (data.limpar_drive_oauth) {
+      driveOauthToken = null;
+    } else if (data.drive_oauth_token !== undefined) {
+      const erroToken = validarDriveOauthToken(data.drive_oauth_token);
+      if (erroToken) throw new Error(erroToken);
+      driveOauthToken = data.drive_oauth_token;
+    }
     let s3Secret: string | null = atual.s3_secret_key;
     if (data.limpar_s3_secret) s3Secret = null;
     else if (data.s3_secret_key) s3Secret = data.s3_secret_key;
@@ -199,6 +215,7 @@ export const salvarBackupAutoConfig = createServerFn({ method: "POST" })
       drive_pasta_url: data.drive_pasta_url.trim(),
       drive_sa_email: driveSaEmail,
       tem_sa_json: !!driveSaJson,
+      tem_oauth_token: !!driveOauthToken,
       destino_s3: data.destino_s3,
       s3_endpoint: data.s3_endpoint.trim(),
       s3_bucket: data.s3_bucket.trim(),
@@ -222,6 +239,7 @@ export const salvarBackupAutoConfig = createServerFn({ method: "POST" })
         drive_pasta_url: form.drive_pasta_url || null,
         drive_sa_json: driveSaJson,
         drive_sa_email: driveSaEmail,
+        drive_oauth_token: driveOauthToken,
         destino_s3: form.destino_s3,
         s3_endpoint: form.s3_endpoint || null,
         s3_bucket: form.s3_bucket || null,
