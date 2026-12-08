@@ -257,21 +257,70 @@ Endereço: R. Teste, 100 - Centro, Brusque - SC, 88350-000, Brasil. . CEP: 88350
     expect(tagsSetorEvento("Ivan SOSU - OUV - CU e Amanda SOSU - ENG")).toEqual(["SOSU - OUV", "SOSU - ENG"]);
   });
   it("caso 3.462/2026: destino genérico resolve pela tag das pessoas do despacho e a Resolução vira de→para", () => {
+    // Estrutura real da página: o cabeçalho "Despacho N" fica ANTES do
+    // carimbo, então o evento do despacho 9 não contém a palavra
+    // "despacho"; e o evento do despacho 7 carrega a cauda "Despacho 8"
+    // (armadilha: tags SETA + SOSU). O conteúdo tem que vir do evento
+    // que começa no carimbo do cabeçalho do despacho 9.
     const texto = `Ouvidoria 3.462/2026
 Assunto: Esgoto
-Finalidade: Solicitação
-21/10/2026 06:23:00
-
-Despacho 9 - 3.462/2026 Respondido
-Marcelo Maicon Kessler SOSU - LCT Responsável Tubulação
-Amanda Elisa Fuzon Visconti - SOSU - ENG: solicitou estudo para posterior colocação de tampas sobre a vala. Encaminhou para o setor responsável pela elaboração e execução da solução proposta.
-21/10/2026 07:00:00
-
-Maristela Batschauer Pazzini FUNDEMA - OUV - MA arquivou. Despacho 9 - 3.462/2026 Respondido`;
+Finalidade: Reclamação
+Despacho 6 - 3.462/2026
+Respondido 19/10/2026 14:02
+Maristela P. — FUNDEMA - OUV - MA — Chefe de Fiscalização
+Boa tarde! Informamos que a FUNDEMA não é responsável pela elaboração de projetos de encanamento ou fechamento de tubulações de esgoto. A competência para esse tipo de demanda é da Secretaria de Obras e Serviços Urbanos (SOSU).
+Dessa forma, solicitamos que a demanda seja direcionada ao setor responsável pela elaboração e execução da solução proposta, para as devidas providências.
+19/10/2026 14:17:58
+Maristela Batschauer Pazzini — FUNDEMA - OUV - MA
+arquivou.
+Despacho 7 - 3.462/2026
+Encaminhado 20/10/2026 08:23
+Claudio O. — SETA - OUV — Ouvidor Geral
+Destino: SOSU - OUV - CU
+Bom dia, o encaminhamento à Secretaria de Obras e Serviços Urbanos encontra respaldo no art. 28 da Lei Complementar Municipal nº 427/2025.
+Despacho 8 - 3.462/2026
+Encaminhado 20/10/2026 08:25
+Ivan F. — SOSU - OUV - CU — Secretário
+Destino: SOSU - LCT
+20/10/2026 09:19:40
+Maristela Batschauer Pazzini — FUNDEMA - OUV - MA
+arquivou.
+Despacho 9 - 3.462/2026
+Respondido 21/10/2026 06:23
+Marcelo K. — SOSU - LCT — Responsável Tubulação
+Envolvidos internos acompanhando
+Amanda Elisa Fuzon Visconti - SOSU - ENG
+Conversado com Ivan e o mesmo solicitou para fazer um estudo e um projeto para futuramente colocar umas tampas para fechar a vala.
+21/10/2026 06:24:03
+Marcelo Maicon Kesseler — SOSU - LCT
+arquivou.
+21/10/2026 08:40:43
+Maristela Batschauer Pazzini — FUNDEMA - OUV - MA
+arquivou. Despacho 9 - 3.462/2026 Respondido`;
     const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
     expect(r.duvida).toBeNull();
     expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sosu" });
     expect(r.patch.resolucao).toBe("FUNDEMA - OUV → SOSU - OBRAS");
+  });
+  it("conteúdo do último despacho vem do evento do carimbo do cabeçalho, não do evento que cita 'Despacho N' na cauda", () => {
+    const texto = `Ouvidoria 3.462/2026
+Despacho 7 - 3.462/2026
+Encaminhado 20/10/2026 08:23
+Claudio O. — SETA - OUV — Ouvidor Geral
+Destino: SOSU - OUV - CU
+Bom dia, o encaminhamento encontra respaldo na lei.
+Despacho 8 - 3.462/2026
+Encaminhado 20/10/2026 08:25
+Ivan F. — SOSU - OUV - CU — Secretário
+Destino: SOSU - LCT
+Despacho 9 - 3.462/2026
+Respondido 21/10/2026 06:23
+Marcelo K. — SOSU - LCT — Responsável Tubulação
+Amanda Elisa Fuzon Visconti - SOSU - ENG
+Conversado com Ivan e o mesmo solicitou um estudo.`;
+    const analise = analisarTexto1doc(texto);
+    expect(analise.despachoConteudo.trecho).toContain("SOSU - ENG");
+    expect(analise.despachoConteudo.trecho).not.toContain("SETA");
   });
   it("despacho-resposta sem encaminhamento resolve pelo setor de quem respondeu (caso 4.201/2026)", () => {
     const texto = `Ouvidoria 4.201/2026

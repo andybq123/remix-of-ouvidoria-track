@@ -53,7 +53,7 @@ export function analisarTexto1doc(texto) {
 
   const situacao = arquivado_em || marcador ? "arquivada" : baixado_em ? "baixada" : "em_andamento";
   const eventos = eventos1doc(t);
-  const conteudo = ultimoEventoDespacho(eventos);
+  const conteudo = conteudoUltimoDespacho(t, eventos);
   return { situacao, baixado_em, arquivado_em, setor, endereco: extrairEndereco(t), categoria: categoria1doc(t), encaminhamento: detectarEncaminhamentoEventos(eventos), ultimoDespacho: extrairUltimoDespachoEventos(eventos), despachoConteudo: conteudo ? { trecho: String(conteudo.texto || "").replace(/\s+/g, " ").trim().slice(0, 1000), em: conteudo.em ?? null } : null };
 }
 
@@ -247,6 +247,28 @@ export function detectarEncaminhamentoEventos(eventos) {
     ultimo = { trecho: String(ev.texto || "").replace(/\s+/g, " ").trim().slice(0, 1000), destino, em: ev.em ?? null };
   }
   return ultimo;
+}
+
+/** Conteúdo do último despacho: o evento que começa no carimbo do
+ * cabeçalho "Despacho N - ... Respondido/Encaminhado DD/MM/AAAA HH:MM".
+ * O cabeçalho fica ANTES do carimbo no texto da página, então o evento
+ * do despacho não contém a palavra "despacho" — e o evento anterior
+ * carrega a cauda "Despacho N+1" (ex.: o evento do despacho 7 contém
+ * "Despacho 8"), o que fazia o últimoEventoDespacho pegar o evento
+ * errado, com as tags erradas (caso 3.462/2026). Sem cabeçalho com
+ * carimbo, volta para o últimoEventoDespacho. */
+export function conteudoUltimoDespacho(texto, eventos) {
+  const t = String(texto || "");
+  const re = /Despacho\s+\d+\s*-\s*[\d./]+\s*(?:Respondido|Encaminhado)\s+(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/gi;
+  let m;
+  let ultimo = null;
+  while ((m = re.exec(t)) !== null) ultimo = m;
+  if (ultimo) {
+    const iso = dataBrParaIso(ultimo[1], ultimo[2], ultimo[3], ultimo[4], ultimo[5], ultimo[6]);
+    const ev = (eventos || []).find((e) => e.em === iso);
+    if (ev) return ev;
+  }
+  return ultimoEventoDespacho(eventos);
 }
 
 /** Último evento com conteúdo de despacho (menciona "despacho" ou encaminha),
