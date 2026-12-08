@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual } from "../../local-docker/agente-1doc/parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor } from "../../local-docker/agente-1doc/parse.mjs";
 
 const EXEMPLO = `17/09/2026 14:16:49
 
@@ -151,6 +151,7 @@ describe("despacho de encaminhamento e setor atual", () => {
     { id: "sec-sosu", nome: "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS", sigla: "SOSU" },
     { id: "sec-sms", nome: "SMS - SECRETARIA MUNICIPAL DE SAÚDE", sigla: "SMS" },
     { id: "sec-setram", nome: "SETRAM - SECRETARIA DE TRÂNSITO E MOBILIDADE", sigla: "SETRAM" },
+    { id: "sec-sds", nome: "SDS - SECRETARIA DE DESENVOLVIMENTO SOCIAL", sigla: "SDS" },
   ];
   const LOCAIS = [
     { id: "loc-vig", nome: "Vigilância Sanitária", secretaria_id: "sec-sms" },
@@ -212,7 +213,7 @@ Endereço: R. Teste, 100 - Centro, Brusque - SC, 88350-000, Brasil. . CEP: 88350
       setor_atual_em: "2026-12-05T12:12:00.000Z",
     });
     expect(r.patch.setor_atual_despacho).toContain("tubulação");
-    expect(r.patch.resolucao).toContain("encaminhou para a Secretaria de Obras");
+    expect(r.patch.resolucao).toBe("SMS - VIGILÂNCIA SANITÁRIA → SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS");
   });
   it("encaminhamento para o mesmo setor não grava nada", () => {
     const analise = analisarTexto1doc(PAGINA_DESPACHO.replace("Secretaria de Obras e Serviços Urbanos", "Vigilância Sanitária"));
@@ -240,5 +241,55 @@ Endereço: R. Teste, 100 - Centro, Brusque - SC, 88350-000, Brasil. . CEP: 88350
 **************************** SOSU encaminhou para Vigilância Sanitária.`;
     const r = atualizacaoSetorAtual({ secretaria_id: "sec-sosu", local_id: null, secretaria_atual_id: null, local_atual_id: null, resolucao: null }, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
     expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sms", local_atual_id: "loc-vig" });
+  });
+  it("extrai a tag de setor do despacho (só os dois primeiros segmentos)", () => {
+    expect(extrairTagSetor("Maristela Batschauer Pazzini FUNDEMA - OUV - MA arquivou.")).toBe("FUNDEMA - OUV");
+    expect(extrairTagSetor("Amanda Elisa Fuzon Visconti - SOSU - ENG")).toBe("SOSU - ENG");
+    expect(extrairTagSetor("SMS - VIGILÂNCIA SANITÁRIA encaminhou para a Secretaria de Obras")).toBe("SMS - VIGILÂNCIA SANITÁRIA");
+    expect(extrairTagSetor("sem tag aqui")).toBeNull();
+    expect(extrairTagSetor("R. Pedro Cardeal - Azambuja, Brusque - SC, 88354-145")).toBeNull();
+    expect(tagsSetorEvento("Ivan SOSU - OUV - CU e Amanda SOSU - ENG")).toEqual(["SOSU - OUV", "SOSU - ENG"]);
+  });
+  it("caso 3.462/2026: destino genérico resolve pela tag das pessoas do despacho e a Resolução vira de→para", () => {
+    const texto = `Ouvidoria 3.462/2026
+Assunto: Esgoto
+Finalidade: Solicitação
+21/10/2026 06:23:00
+
+Despacho 9 - 3.462/2026 Respondido
+Marcelo Maicon Kessler SOSU - LCT Responsável Tubulação
+Amanda Elisa Fuzon Visconti - SOSU - ENG: solicitou estudo para posterior colocação de tampas sobre a vala. Encaminhou para o setor responsável pela elaboração e execução da solução proposta.
+21/10/2026 07:00:00
+
+Maristela Batschauer Pazzini FUNDEMA - OUV - MA arquivou. Despacho 9 - 3.462/2026 Respondido`;
+    const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sosu" });
+    expect(r.patch.resolucao).toBe("FUNDEMA - OUV → SOSU - LCT");
+  });
+  it("despacho-resposta sem encaminhamento resolve pelo setor de quem respondeu (caso 4.201/2026)", () => {
+    const texto = `Ouvidoria 4.201/2026
+Assunto: Cadastro Único
+Finalidade: Solicitação
+07/12/2026 11:47:00
+
+Joelma Sidnéia Zaclikewicz Redel SDS - CAD Despacho 4 Respondido: benefícios do CadÚnico e Bolsa Família.`;
+    const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sds" });
+    // Origem e destino são o mesmo setor: sem de→para, mantém o texto.
+    expect(r.patch.resolucao).toContain("CadÚnico");
+  });
+  it("despacho com remetente e destinatário distintos não resolve pelo fallback e mantém a dúvida", () => {
+    const texto = `Ouvidoria 3.667/2026
+Assunto: Saúde
+Finalidade: Reclamação
+07/12/2026 09:46:00
+
+Ivan Bruns Filho SOSU - OUV - CU encaminhou para o setor competente.
+Copiar SMS - OUV - VGS para ciência.`;
+    const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+    expect(r.duvida).toContain("sem setor certo");
   });
 });
