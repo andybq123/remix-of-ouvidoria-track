@@ -4,14 +4,17 @@ import { gerarNumeroProtocolo } from "@/lib/prazo";
 import { extrairPedidoEsic, acaoNotificacaoEsic, formatarNumeroEsic } from "./esic";
 import { exigirIngestaoAtiva } from "./import-maintenance.server";
 import { mapDepartmentOf } from "@/lib/map-departments";
+import { buscarSecretariaPorAlvo } from "@/lib/secretaria-lookup.shared";
 import { imapTransport } from "./imap-transport";
 
 function norm(s: string): string {
   return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
-// Mapeamento de assunto/categoria → nome da secretaria responsável.
-// Os valores devem bater (após normalização) com `secretarias.nome` no banco.
+// Mapeamento de assunto/categoria → secretaria responsável.
+// Os valores podem ser a sigla ou o nome da secretaria; a busca
+// (buscarSecretariaPorAlvo) casa primeiro pela sigla e depois pelo nome
+// completo, após normalização — assim o mapa sobrevive a renomeadas de nome.
 const ASSUNTO_PARA_SECRETARIA: Record<string, string> = {
   // Assistência Social / Programas Sociais
   "Assistência Social": "SDS - SECRETARIA DE DESENVOLVIMENTO SOCIAL",
@@ -69,10 +72,10 @@ const ASSUNTO_PARA_SECRETARIA: Record<string, string> = {
   "Demora em Obra Pública": "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS",
   "Serviço mal feito": "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS",
   // Meio Ambiente
-  "Aterro sanitário irregular": "FUNDEMA - FUNDAÇÃO MUNICIPAL DO MEIO AMBIENTE",
-  "Desmatamento irregular": "FUNDEMA - FUNDAÇÃO MUNICIPAL DO MEIO AMBIENTE",
-  "Poluição Ambiental": "FUNDEMA - FUNDAÇÃO MUNICIPAL DO MEIO AMBIENTE",
-  "Queimada irregular": "FUNDEMA - FUNDAÇÃO MUNICIPAL DO MEIO AMBIENTE",
+  "Aterro sanitário irregular": "FUNDEMA",
+  "Desmatamento irregular": "FUNDEMA",
+  "Poluição Ambiental": "FUNDEMA",
+  "Queimada irregular": "FUNDEMA",
   // Animais
   "Maus tratos a animais": "Bem-Estar Animal",
   // Esportes
@@ -477,8 +480,7 @@ export async function ingerirEmail(input: IngestInput): Promise<{ ok: boolean; p
         if (!secretariaId) {
           const alvoNome = ASSUNTO_PARA_SECRETARIA[extr.assunto_categoria];
           if (alvoNome) {
-            const alvo = norm(alvoNome);
-            const hitSec = (secs ?? []).find(s => norm(s.nome) === alvo);
+            const hitSec = buscarSecretariaPorAlvo(secs ?? [], alvoNome);
             if (hitSec) secretariaId = hitSec.id;
           }
         }
