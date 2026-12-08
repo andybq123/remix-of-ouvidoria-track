@@ -56,7 +56,7 @@ describe("escoposMapaPermitidos", () => {
 describe("ehVigilancia", () => {
   const sms = { nome: "SMS - SECRETARIA DE SAÚDE", sigla: "SMS" };
   const sosu = { nome: "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS", sigla: "SOSU" };
-  const fundema = { nome: "FUNDEMA - FUNDAÇÃO MUNICIPAL DO MEIO AMBIENTE", sigla: "FUNDEMA" };
+  const fundema = { nome: "FUNDEMA - FUNDAÇÃO MUNICIPAL DE MEIO AMBIENTE", sigla: "FUNDEMA" };
 
   it("aceita pelo local da Vigilância Sanitária, qualquer que seja o assunto ou a secretaria", () => {
     expect(ehVigilancia({ local_id: VIGILANCIA_LOCAL_ID, assunto: "Buraco" })).toBe(true);
