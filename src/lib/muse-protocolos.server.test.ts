@@ -379,6 +379,29 @@ describe("aplicação da edição (RPC aplicar_edicao_muse)", () => {
     );
   });
 
+  it("grava o setor atual por despacho na RPC e o inclui nos campos alterados", async () => {
+    const client = clienteEdicao({ atual: row({}) });
+    const r = await aplicarEdicaoMuse(
+      client as never,
+      "id-1",
+      {
+        secretaria_atual_id: "sec-sosu",
+        local_atual_id: "loc-sosu",
+        setor_atual_despacho: "Despacho 9",
+      },
+      REF,
+    );
+    expect(r.camposAlterados).toEqual([
+      "secretaria_atual_id",
+      "local_atual_id",
+      "setor_atual_despacho",
+    ]);
+    const patch = client.rpcArgs()?.args.p_patch as Record<string, unknown>;
+    expect(patch.secretaria_atual_id).toBe("sec-sosu");
+    expect(patch.local_atual_id).toBe("loc-sosu");
+    expect(patch.setor_atual_despacho).toBe("Despacho 9");
+  });
+
   it("categoria esic vira pedido_informacao na gravação, como no painel", async () => {
     const client = clienteEdicao({ atual: row({}) });
     await aplicarEdicaoMuse(client as never, "id-1", { categoria: "esic" }, REF);

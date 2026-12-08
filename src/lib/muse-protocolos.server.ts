@@ -476,6 +476,15 @@ export async function aplicarEdicaoMuse(
   if (body.secretaria_id !== undefined) patch.secretaria_id = body.secretaria_id;
   if (body.local_id !== undefined) patch.local_id = body.local_id;
   if (body.url !== undefined) patch.url = body.url;
+  // Setor atual por despacho (2026-12-07): sem estas três linhas o PATCH
+  // validava secretaria_atual_id/local_atual_id/setor_atual_despacho mas
+  // descartava tudo antes da RPC — a correção manual do setor não gravava
+  // nada e voltava camposAlterados vazio (caso 3.462/2026).
+  if (body.secretaria_atual_id !== undefined)
+    patch.secretaria_atual_id = body.secretaria_atual_id;
+  if (body.local_atual_id !== undefined) patch.local_atual_id = body.local_atual_id;
+  if (body.setor_atual_despacho !== undefined)
+    patch.setor_atual_despacho = body.setor_atual_despacho;
 
   const { error } = await client.rpc("aplicar_edicao_muse", { p_id: id, p_patch: patch });
   if (error) throw error;
