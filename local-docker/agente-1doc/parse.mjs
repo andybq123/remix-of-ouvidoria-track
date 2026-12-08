@@ -310,17 +310,23 @@ export function casaTagSetor(tag, secretarias, locais) {
   return { tipo: "secretaria", secretaria_id: sec.id, local_id: null, nome: sec.nome ?? null, secretaria_nome: sec.nome ?? null, local_nome: null };
 }
 
-/** Nome curto do setor de destino para a Resolução: "SIGLA - Local" quando
- * há local, senão o nome da secretaria. */
-function nomeCurtoSetor(casa, secretarias) {
+/** Nome curto do setor para a Resolução ("SOSU - OBRAS", "SMS - SAÚDE"):
+ * a sigla + o núcleo do nome cadastrado, até o primeiro " e " — sem o
+ * sub-setor do despacho (ENG, LCT). Um local com nome próprio curto
+ * ("Vigilância Sanitária") vai como está. */
+export function nomeCurtoSetor(casa, secretarias) {
   const sec = (secretarias || []).find((s) => s.id === casa.secretaria_id);
   const sigla = sec?.sigla || String(sec?.nome || "").split(/\s*-\s*/)[0] || "";
-  if (casa.tipo === "local" && casa.local_nome) {
-    const esc = sigla.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const nomeLocal = sigla ? String(casa.local_nome).replace(new RegExp(`^${esc}\\s*-\\s*`, "i"), "").trim() : String(casa.local_nome);
-    return sigla ? `${sigla} - ${nomeLocal}` : nomeLocal;
-  }
-  return casa.nome ?? null;
+  const base = casa.tipo === "local" && casa.local_nome ? String(casa.local_nome) : String(casa.nome ?? "");
+  const esc = sigla.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const semSigla = sigla ? base.replace(new RegExp(`^${esc}\\s*-\\s*`, "i"), "").trim() : base;
+  const nucleo = semSigla
+    .replace(/^(secretaria|fundacao|fundação|departamento|coordenadoria|coordenacao|divisao|divisão)(\s+municipal)?(\s+de|\s+do|\s+da)?\s+/i, "")
+    .split(/\s+e\s+/i)[0]
+    .trim();
+  const curto = nucleo || semSigla;
+  if (sigla && norm(curto) === norm(sigla)) return sigla;
+  return sigla ? `${sigla} - ${curto}` : curto;
 }
 
 const palavras = (s) => norm(s).replace(/[^a-z0-9 ]+/g, " ").split(" ").filter(Boolean);
@@ -432,8 +438,9 @@ export function casarSetorDestino(destino, secretarias, locais) {
  * (ambíguo ou sem match) não altera nada e devolve `duvida`.
  * A Resolução passa a registrar a transição no formato "ORIGEM → DESTINO"
  * (2026-12-08): a origem é a tag de quem assinou o último despacho e o
- * destino é a tag do encaminhamento ou das pessoas do despacho. Sem as
- * duas tags, ou iguais, mantém o texto do último despacho como antes.
+ * destino é o nome curto da secretaria cadastrada ("SOSU - OBRAS"), sem o
+ * sub-setor do despacho. Só compõe quando o destino é outra secretaria;
+ * dentro da mesma secretaria mantém o texto do último despacho.
  * @returns {{patch: object, duvida: string|null, nome: string|null}}
  */
 export function atualizacaoSetorAtual(protocolo, analise, secretarias, locais, agora = new Date()) {
@@ -441,6 +448,7 @@ export function atualizacaoSetorAtual(protocolo, analise, secretarias, locais, a
   let duvida = null;
   let nome = null;
   let destinoTag = null;
+  let destinoSecId = null;
   let encAmbiguo = false;
   const enc = analise?.encaminhamento;
   if (enc) {
@@ -457,7 +465,8 @@ export function atualizacaoSetorAtual(protocolo, analise, secretarias, locais, a
         patch.setor_atual_em = enc.em ?? agora.toISOString();
         nome = casa.nome;
       }
-      destinoTag = extrairTagSetor(enc.destino) ?? nomeCurtoSetor(casa, secretarias);
+      destinoTag = nomeCurtoSetor(casa, secretarias);
+      destinoSecId = casa.secretaria_id;
     } else if (casa.tipo === "ambiguo") {
       encAmbiguo = true;
       duvida = `Despacho ambíguo: destino "${enc.destino}" pode ser ${casa.candidatos.join(" ou ")} — setor atual não alterado.`;
@@ -493,13 +502,22 @@ export function atualizacaoSetorAtual(protocolo, analise, secretarias, locais, a
           patch.setor_atual_em = conteudo.em ?? agora.toISOString();
           nome = casa.nome;
         }
-        destinoTag = tags[0];
+        destinoTag = nomeCurtoSetor(casa, secretarias);
+        destinoSecId = casa.secretaria_id;
         duvida = null;
       }
     }
   }
+  // Resolução no formato "ORIGEM → DESTINO" (2026-12-08): a origem é a tag
+  // de quem assinou o último despacho; o destino é o nome curto da
+  // secretaria cadastrada ("SOSU - OBRAS"), sem o sub-setor do despacho.
+  // Só compõe quando o destino é outra secretaria — dentro da mesma
+  // secretaria basta saber que está nela, e a Resolução mantém o texto.
   const origemTag = extrairTagSetor(analise?.ultimoDespacho);
-  if (destinoTag && origemTag && norm(origemTag) !== norm(destinoTag)) {
+  const origemSigla = origemTag ? norm(origemTag.split(/\s*-\s*/)[0]) : null;
+  const destinoSec = destinoSecId ? (secretarias || []).find((s) => s.id === destinoSecId) : null;
+  const destinoSigla = destinoSec ? norm(destinoSec.sigla || String(destinoSec.nome || "").split(/\s*-\s*/)[0]) : null;
+  if (destinoTag && origemTag && origemSigla && destinoSigla && origemSigla !== destinoSigla) {
     const dePara = `${origemTag} → ${destinoTag}`;
     if (dePara !== (protocolo.resolucao ?? null)) patch.resolucao = dePara;
   } else if (analise?.ultimoDespacho && analise.ultimoDespacho !== (protocolo.resolucao ?? null)) {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor } from "../../local-docker/agente-1doc/parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor, nomeCurtoSetor } from "../../local-docker/agente-1doc/parse.mjs";
 
 const EXEMPLO = `17/09/2026 14:16:49
 
@@ -213,7 +213,13 @@ Endereço: R. Teste, 100 - Centro, Brusque - SC, 88350-000, Brasil. . CEP: 88350
       setor_atual_em: "2026-12-05T12:12:00.000Z",
     });
     expect(r.patch.setor_atual_despacho).toContain("tubulação");
-    expect(r.patch.resolucao).toBe("SMS - VIGILÂNCIA SANITÁRIA → SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS");
+    expect(r.patch.resolucao).toBe("SMS - VIGILÂNCIA SANITÁRIA → SOSU - OBRAS");
+  });
+  it("nome curto da secretaria cadastrada: só o núcleo, sem o sub-setor", () => {
+    expect(nomeCurtoSetor({ tipo: "secretaria", secretaria_id: "sec-sosu", nome: "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS" }, SECRETARIAS)).toBe("SOSU - OBRAS");
+    expect(nomeCurtoSetor({ tipo: "secretaria", secretaria_id: "sec-sms", nome: "SMS - SECRETARIA MUNICIPAL DE SAÚDE" }, SECRETARIAS)).toBe("SMS - SAÚDE");
+    expect(nomeCurtoSetor({ tipo: "secretaria", secretaria_id: "sec-sds", nome: "SDS - SECRETARIA DE DESENVOLVIMENTO SOCIAL" }, SECRETARIAS)).toBe("SDS - DESENVOLVIMENTO SOCIAL");
+    expect(nomeCurtoSetor({ tipo: "local", secretaria_id: "sec-sms", local_id: "loc-vig", nome: "Vigilância Sanitária", local_nome: "Vigilância Sanitária" }, SECRETARIAS)).toBe("SMS - Vigilância Sanitária");
   });
   it("encaminhamento para o mesmo setor não grava nada", () => {
     const analise = analisarTexto1doc(PAGINA_DESPACHO.replace("Secretaria de Obras e Serviços Urbanos", "Vigilância Sanitária"));
@@ -265,7 +271,7 @@ Maristela Batschauer Pazzini FUNDEMA - OUV - MA arquivou. Despacho 9 - 3.462/202
     const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
     expect(r.duvida).toBeNull();
     expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sosu" });
-    expect(r.patch.resolucao).toBe("FUNDEMA - OUV → SOSU - LCT");
+    expect(r.patch.resolucao).toBe("FUNDEMA - OUV → SOSU - OBRAS");
   });
   it("despacho-resposta sem encaminhamento resolve pelo setor de quem respondeu (caso 4.201/2026)", () => {
     const texto = `Ouvidoria 4.201/2026
