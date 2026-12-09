@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,18 @@ import {
 import { KpiCard, CAT_COLORS } from "@/components/kpi-card";
 import { fetchAllPaginated } from "@/lib/fetch-all";
 import { montarProtocolosDashboard } from "@/lib/dashboard-dados";
+import {
+  agruparAtrasadasPorSecretaria,
+  anoDoPeriodo,
+  contarEsicVencidos,
+  desempenhoPorSecretaria,
+  protocolosDoAno,
+} from "@/lib/dashboard-gargalo";
+import {
+  lerVersaoDashboardDaUrl,
+  trocarVersaoDashboardNaUrl,
+  type DashboardVersao,
+} from "@/lib/dashboard-versao";
 import { sortProtocolosPorNumero } from "@/lib/sort-protocolos";
 import { ManifestacoesMap, type SecretariaPoint, type LocalPoint } from "@/components/manifestacoes-map";
 import { ChartTooltipContent } from "@/components/chart-tooltip";
@@ -75,6 +87,11 @@ function fmtDuracao(horas: number): string {
   return `${Math.round(horas / 24)} dias`;
 }
 
+/** Número com 1 casa decimal no formato pt-BR (ex.: 37,8). */
+function fmt1(n: number): string {
+  return n.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
 function Dashboard() {
   const navigate = useNavigate();
   const podeTriar = usePodeTriar();
@@ -83,6 +100,9 @@ function Dashboard() {
     predicate: (p: any) => boolean;
     source: "filtrados" | "all" | "acumulados";
     comFiltros?: boolean;
+    // Só os drill-downs das seções novas paginam ("ver mais" a cada 100);
+    // os drill-downs existentes continuam mostrando a lista inteira, como hoje.
+    paginar?: boolean;
   } | null>(null);
   const [detail, setDetail] = useState<any | null>(null);
   // O painel carrega dados resumidos; ao abrir, busca o protocolo completo.
@@ -96,6 +116,13 @@ function Dashboard() {
     setDetail(data ? { ...p, ...data } : p);
   };
   const [mes, setMes] = useState<string>(currentMonthValue());
+  // Versão da dashboard (?v=, mesmo padrão do /bi): v1 é a dashboard como
+  // está hoje; v2 soma os indicadores de gargalo. Ausente ou inválido → v1.
+  const [versao, setVersaoState] = useState<DashboardVersao>(lerVersaoDashboardDaUrl);
+  function trocarVersao(v: DashboardVersao) {
+    setVersaoState(v);
+    trocarVersaoDashboardNaUrl(v);
+  }
   const [mapScope, setMapScope] = useState<MapDepartmentScope>("saude");
 
   const { data: protocolosCompactos } = useQuery({
@@ -437,11 +464,85 @@ function Dashboard() {
       .slice(0, 10);
   }, [filtrados]);
 
+  // --- Indicadores de gargalo ("Onde está travado" e "Como cada secretaria
+  // está respondendo") ---
+  // O ano é o do mês selecionado ("all" usa o ano atual).
+  const anoSelecionado = useMemo(() => anoDoPeriodo(mes), [mes]);
+
+  // Atrasadas acumuladas até o fim do mês selecionado, por secretaria —
+  // mesma base do card "Atrasados" acima.
+  const atrasadasPorSec = useMemo(
+    () => agruparAtrasadasPorSecretaria(atrasadosAcum.map((x) => x.p as any)),
+    [atrasadosAcum],
+  );
+  const esicVencidos = useMemo(
+    () => contarEsicVencidos(atrasadosAcum.map((x) => x.p as any)),
+    [atrasadosAcum],
+  );
+
+  // Desempenho no ANO selecionado (não no mês): todos os protocolos
+  // abertos no ano, por secretaria.
+  const protocolosAno = useMemo(
+    () => protocolosDoAno(allEnriched, anoSelecionado),
+    [allEnriched, anoSelecionado],
+  );
+  const desempenho = useMemo(
+    () => desempenhoPorSecretaria(protocolosAno as any),
+    [protocolosAno],
+  );
+
+  // Achados do gargalo, calculados dos próprios agregados (nada fixo).
+  const gargalo = useMemo(() => {
+    const topAtrasadas = atrasadasPorSec.linhas[0] ?? null;
+    const acimaPrazo = desempenho.linhas.filter((l) => l.acimaPrazoDias > 0);
+    const lento =
+      [...acimaPrazo].sort((a, b) => b.tempoMedio - a.tempoMedio)[0] ?? null;
+    const melhorTaxa =
+      [...desempenho.linhas].sort((a, b) => b.taxa - a.taxa)[0] ?? null;
+    const maiorVolume = desempenho.linhas[0] ?? null;
+    return { topAtrasadas, lento, acimaPrazoCount: acimaPrazo.length, melhorTaxa, maiorVolume };
+  }, [atrasadasPorSec, desempenho]);
+
   const openDrill = (title: string, predicate: (p: any) => boolean, source: "filtrados" | "all" | "acumulados" = "filtrados") => {
     setDrill({ titleBase: title, predicate, source });
   };
   const openDrillDoDia = (title: string, predicate: (p: any) => boolean, comFiltros = false) => {
     setDrill({ titleBase: title, predicate, source: "all", comFiltros });
+  };
+
+  // Drill-downs das seções de gargalo (mesma base dos agregados acima).
+  const abrirAtrasadasSecretaria = (secretariaId: string, nome: string) => {
+    const ref = refDateAtraso;
+    setDrill({
+      titleBase: `Atrasadas · ${nome}`,
+      predicate: (p: any) =>
+        (p.secretaria_id ?? "none") === secretariaId &&
+        estavaAtrasadoNaData(p as any, ref).atrasado,
+      source: "all",
+      comFiltros: true,
+      paginar: true,
+    });
+  };
+  const abrirDesempenhoSecretaria = (secretariaId: string, nome: string) => {
+    setDrill({
+      titleBase: `${nome} · ${anoSelecionado}`,
+      predicate: (p: any) =>
+        (p.secretaria_id ?? "none") === secretariaId &&
+        String(p.data_abertura ?? "").startsWith(String(anoSelecionado)),
+      source: "all",
+      paginar: true,
+    });
+  };
+  const abrirEsicVencidos = () => {
+    const ref = refDateAtraso;
+    setDrill({
+      titleBase: "e-SIC vencidos",
+      predicate: (p: any) =>
+        p.tipo === "esic" && estavaAtrasadoNaData(p as any, ref).atrasado,
+      source: "all",
+      comFiltros: true,
+      paginar: true,
+    });
   };
 
   // Live-derived items for the drill dialog so concluding a protocol
@@ -452,7 +553,7 @@ function Dashboard() {
     return base.filter(drill.predicate);
   }, [drill, allEnriched, filtrados, acumulados]);
   const drillData = useMemo(
-    () => (drill ? { title: `${drill.titleBase} (${drillItems.length})`, items: drillItems, comFiltros: !!drill.comFiltros } : null),
+    () => (drill ? { title: `${drill.titleBase} (${drillItems.length})`, items: drillItems, comFiltros: !!drill.comFiltros, paginar: !!drill.paginar } : null),
     [drill, drillItems],
   );
 
@@ -588,6 +689,28 @@ function Dashboard() {
         </div>
         <SyncBadge />
         <div className="flex items-center gap-2">
+          <div
+            className="flex items-center gap-0.5 rounded-md border border-border bg-card/60 px-1 py-0.5 text-[11px]"
+            role="group"
+            aria-label="Versão da dashboard"
+          >
+            <span className="px-1.5 text-muted-foreground">Versão</span>
+            {(["v1", "v2"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => trocarVersao(v)}
+                aria-pressed={versao === v}
+                className={`rounded px-2 py-0.5 font-semibold ${
+                  versao === v
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-accent"
+                }`}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
           <Select value={mes} onValueChange={setMes}>
             <SelectTrigger className="w-[180px]"><SelectValue placeholder="Mês" /></SelectTrigger>
             <SelectContent className="max-h-[320px]">
@@ -693,6 +816,182 @@ function Dashboard() {
           hintTrend={satisfacao >= 80 ? "up" : "down"}
           onClick={() => openDrill("Concluídos dentro do prazo", p => p.status === "concluido" && concluidoNoPrazo(p))} />
       </div>
+
+      {/* Indicadores de gargalo — só na v2 (?v=v2); a v1 é a dashboard como está hoje */}
+      {versao === "v2" && (
+        <>
+      {/* Onde está travado — atrasadas por secretaria + o gargalo em números */}
+      <div>
+        <h2 className="text-sm font-semibold text-muted-foreground mb-2 uppercase tracking-wide">Onde está travado</h2>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <Card className="lg:col-span-7">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">Atrasadas por secretaria</CardTitle>
+              <p className="text-[11px] text-muted-foreground">
+                {atrasadasPorSec.total.toLocaleString("pt-BR")} vencidas · participação no total · clique numa secretaria para ver os protocolos
+              </p>
+            </CardHeader>
+            <CardContent>
+              {atrasadasPorSec.linhas.length === 0 && (
+                <p className="text-xs text-muted-foreground">Nenhum protocolo atrasado no período.</p>
+              )}
+              <div className="space-y-1.5">
+                {(() => {
+                  const max = Math.max(1, ...atrasadasPorSec.linhas.map((l) => l.qtd));
+                  return atrasadasPorSec.linhas.map((l) => {
+                    const ratio = l.qtd / max;
+                    // Mesma paleta de intensidade já usada na dashboard
+                    // (ver o medidor de concentração abaixo).
+                    const color = ratio > 0.66 ? "hsl(0 84% 60%)" : ratio > 0.33 ? "hsl(48 96% 53%)" : "hsl(142 71% 45%)";
+                    return (
+                      <button
+                        key={l.secretariaId}
+                        type="button"
+                        onClick={() => abrirAtrasadasSecretaria(l.secretariaId, l.nome)}
+                        className="w-full grid grid-cols-[1fr_auto_auto] items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/60 transition text-left"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium truncate" title={l.nome}>{l.nome}</p>
+                          <div className="h-1.5 mt-1 rounded-full bg-muted overflow-hidden">
+                            <div className="h-full rounded-full" style={{ width: `${(l.qtd / max) * 100}%`, background: color }} />
+                          </div>
+                        </div>
+                        <span className="text-xs font-bold tabular-nums">{l.qtd}</span>
+                        <span className="text-xs text-muted-foreground tabular-nums w-12 text-right">{fmt1(l.pct)}%</span>
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="lg:col-span-5">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">O gargalo, em números</CardTitle>
+              <p className="text-[11px] text-muted-foreground">O que os dados dizem — não é impressão · clique para ver os protocolos</p>
+            </CardHeader>
+            <CardContent className="space-y-2.5">
+              {gargalo.topAtrasadas && (
+                <button
+                  type="button"
+                  onClick={() => abrirAtrasadasSecretaria(gargalo.topAtrasadas!.secretariaId, gargalo.topAtrasadas!.nome)}
+                  className="w-full text-left rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2.5 hover:bg-destructive/15 transition"
+                >
+                  <p className="text-xs leading-relaxed">
+                    <span className="font-semibold">{fmt1(gargalo.topAtrasadas.pct)}% das atrasadas estão na {gargalo.topAtrasadas.sigla ?? gargalo.topAtrasadas.nome}.</span>{" "}
+                    São {gargalo.topAtrasadas.qtd.toLocaleString("pt-BR")} protocolos parados numa só secretaria
+                    {gargalo.topAtrasadas.qtd > atrasadasPorSec.total - gargalo.topAtrasadas.qtd ? " — mais que todas as outras juntas." : "."}
+                  </p>
+                </button>
+              )}
+              {gargalo.lento && (
+                <button
+                  type="button"
+                  onClick={() => abrirDesempenhoSecretaria(gargalo.lento!.secretariaId, gargalo.lento!.nome)}
+                  className="w-full text-left rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 hover:bg-amber-500/15 transition"
+                >
+                  <p className="text-xs leading-relaxed">
+                    <span className="font-semibold">A {gargalo.lento.sigla ?? gargalo.lento.nome} leva {fmt1(gargalo.lento.tempoMedio)} dias em média para concluir</span>{" "}
+                    — {gargalo.lento.acimaPrazoDias > 0 ? `${fmt1(gargalo.lento.acimaPrazoDias)} dias acima do prazo legal de 30 dias` : "dentro do prazo legal de 30 dias"}
+                    {gargalo.acimaPrazoCount === 1 ? ". É a única entre as grandes acima do prazo." : "."}
+                  </p>
+                </button>
+              )}
+              {esicVencidos > 0 && (
+                <button
+                  type="button"
+                  onClick={abrirEsicVencidos}
+                  className="w-full text-left rounded-xl border border-blue-500/30 bg-blue-500/10 px-3 py-2.5 hover:bg-blue-500/15 transition"
+                >
+                  <p className="text-xs leading-relaxed">
+                    <span className="font-semibold">{esicVencidos} e-SIC vencidos</span> não aparecem na conferência de atrasadas do sistema — eles têm prazo próprio de 20 dias e ficam fora do acompanhamento.
+                  </p>
+                </button>
+              )}
+              {gargalo.melhorTaxa && gargalo.maiorVolume && (
+                <p className="text-xs leading-relaxed text-muted-foreground pt-1">
+                  Em contraste:{" "}
+                  <button type="button" onClick={() => abrirDesempenhoSecretaria(gargalo.melhorTaxa!.secretariaId, gargalo.melhorTaxa!.nome)} className="font-semibold text-foreground hover:underline">
+                    {gargalo.melhorTaxa.sigla ?? gargalo.melhorTaxa.nome}
+                  </button>{" "}
+                  conclui em <span className="font-semibold text-foreground">{fmt1(gargalo.melhorTaxa.tempoMedio)} dias</span> com{" "}
+                  <span className="font-semibold text-foreground">{fmt1(gargalo.melhorTaxa.taxa)}%</span> de taxa de conclusão
+                  {gargalo.maiorVolume.secretariaId !== gargalo.melhorTaxa.secretariaId && (
+                    <>
+                      {", e a "}
+                      <button type="button" onClick={() => abrirDesempenhoSecretaria(gargalo.maiorVolume!.secretariaId, gargalo.maiorVolume!.nome)} className="font-semibold text-foreground hover:underline">
+                        {gargalo.maiorVolume.sigla ?? gargalo.maiorVolume.nome}
+                      </button>{" "}
+                      em <span className="font-semibold text-foreground">{fmt1(gargalo.maiorVolume.tempoMedio)} dias</span> com{" "}
+                      <span className="font-semibold text-foreground">{fmt1(gargalo.maiorVolume.taxa)}%</span> — mesmo com o maior volume do ano ({gargalo.maiorVolume.total.toLocaleString("pt-BR")}).
+                    </>
+                  )}
+                  {gargalo.maiorVolume.secretariaId === gargalo.melhorTaxa.secretariaId && "."}
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {/* Como cada secretaria está respondendo — ano selecionado */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Como cada secretaria está respondendo — {anoSelecionado}</CardTitle>
+          <p className="text-[11px] text-muted-foreground">
+            Protocolos abertos em {anoSelecionado} · tempo médio = média de dias entre abertura e conclusão · clique numa linha para ver os protocolos
+          </p>
+        </CardHeader>
+        <CardContent>
+          {desempenho.linhas.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Sem protocolos em {anoSelecionado}.</p>
+          ) : (
+            <div className="overflow-x-auto -mx-2 px-2">
+              <table className="w-full text-sm min-w-[640px]">
+                <thead>
+                  <tr className="text-[11px] uppercase tracking-wide text-muted-foreground border-b">
+                    <th className="text-left font-medium py-2 pr-2">Secretaria</th>
+                    <th className="text-right font-medium py-2 px-2">Total</th>
+                    <th className="text-right font-medium py-2 px-2">Concluídos</th>
+                    <th className="text-right font-medium py-2 px-2">Taxa de conclusão</th>
+                    <th className="text-right font-medium py-2 px-2">Tempo médio</th>
+                    <th className="text-right font-medium py-2 pl-2">Prazo de 30 dias</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {desempenho.linhas.map((l) => (
+                    <tr
+                      key={l.secretariaId}
+                      onClick={() => abrirDesempenhoSecretaria(l.secretariaId, l.nome)}
+                      className={`cursor-pointer border-b last:border-0 transition ${l.acimaPrazoDias > 0 ? "bg-destructive/[0.06] hover:bg-destructive/10" : "hover:bg-muted/60"}`}
+                    >
+                      <td className="py-2.5 pr-2 font-medium">{l.nome}</td>
+                      <td className="py-2.5 px-2 text-right tabular-nums">{l.total.toLocaleString("pt-BR")}</td>
+                      <td className="py-2.5 px-2 text-right tabular-nums">{l.concluidos.toLocaleString("pt-BR")}</td>
+                      <td className="py-2.5 px-2 text-right tabular-nums">{fmt1(l.taxa)}%</td>
+                      <td className={`py-2.5 px-2 text-right tabular-nums ${l.acimaPrazoDias > 0 ? "font-semibold text-destructive" : ""}`}>{fmt1(l.tempoMedio)} dias</td>
+                      <td className="py-2.5 pl-2 text-right">
+                        {l.acimaPrazoDias > 0 ? (
+                          <Badge variant="outline" className="text-[11px] bg-destructive/10 text-destructive border-destructive/30">
+                            {fmt1(l.acimaPrazoDias)} dias acima
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="text-[11px] bg-emerald-500/10 text-emerald-700 border-emerald-500/30">
+                            Dentro do prazo
+                          </Badge>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+        </>
+      )}
 
       {/* Charts row 1 */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -1217,13 +1516,18 @@ function DrillDialog({
   onOpenChange,
   onSelect,
 }: {
-  data: { title: string; items: any[]; comFiltros?: boolean } | null;
+  data: { title: string; items: any[]; comFiltros?: boolean; paginar?: boolean } | null;
   onOpenChange: (v: boolean) => void;
   onSelect: (p: any) => void;
 }) {
   const [q, setQ] = useState("");
   const [fSec, setFSec] = useState("all");
   const [fResp, setFResp] = useState("all");
+  // Listas longas mostram os 100 primeiros e liberam o resto com "ver mais";
+  // o total do título continua sendo o real.
+  const [visiveis, setVisiveis] = useState(100);
+  const tituloAtual = data?.title ?? "";
+  useEffect(() => { setVisiveis(100); }, [tituloAtual]);
   const opcoesSec = useMemo(() => {
     const m = new Map<string, string>();
     for (const p of data?.items ?? []) m.set(p.secretaria_id ?? "none", p.secretarias?.nome ?? "Sem secretaria");
@@ -1269,11 +1573,19 @@ function DrillDialog({
   );
   const items = useMemo(() => {
     const arr = (data?.items ?? []).slice();
-    // Ordena do mais atrasado (dias mais negativos) para o menos
+    // Abertos primeiro, do mais atrasado para o menos; concluídos por
+    // último, do mais recente para o mais antigo.
+    const chave = (p: any) =>
+      p.status === "concluido"
+        ? Number.POSITIVE_INFINITY
+        : (p?._s?.dias ?? Number.POSITIVE_INFINITY);
     arr.sort((a: any, b: any) => {
-      const ad = a?._s?.dias ?? Number.POSITIVE_INFINITY;
-      const bd = b?._s?.dias ?? Number.POSITIVE_INFINITY;
-      return ad - bd;
+      const d = chave(a) - chave(b);
+      if (d !== 0) return d;
+      return (
+        new Date(b.data_conclusao ?? 0).getTime() -
+        new Date(a.data_conclusao ?? 0).getTime()
+      );
     });
     const term = q.trim().toLowerCase();
     const porFiltro = arr.filter((p: any) =>
@@ -1287,6 +1599,9 @@ function DrillDialog({
       return num.includes(term) || assunto.includes(term) || sol.includes(term);
     });
   }, [data, q, fSec, fResp]);
+  // "Ver mais" só nos drill-downs das seções novas (paginar); os demais
+  // mostram a lista inteira, como hoje.
+  const itensVisiveis = data?.paginar ? items.slice(0, visiveis) : items;
   return (
     <Dialog open={!!data} onOpenChange={(v) => { if (!v) { setQ(""); setFSec("all"); setFResp("all"); } onOpenChange(v); }}>
       <DialogContent className="max-w-3xl max-h-[80vh] overflow-hidden flex flex-col">
@@ -1337,7 +1652,7 @@ function DrillDialog({
             <p className="text-sm text-muted-foreground py-6 text-center">Nenhum protocolo encontrado.</p>
           ) : (
             <ul className="divide-y">
-              {items.map((p) => (
+              {itensVisiveis.map((p) => (
                 <li key={p.id}>
                   <button
                     type="button"
@@ -1348,11 +1663,50 @@ function DrillDialog({
                     <span className="text-sm truncate flex-1" title={p.assunto ?? ""}>
                       {p.assunto ?? "Sem assunto"}
                     </span>
-                    {typeof p?._s?.dias === "number" && p._s.dias < 0 && (
-                      <Badge variant="outline" className="text-[10px] shrink-0 bg-destructive/10 text-destructive border-destructive/30">
-                        {Math.abs(p._s.dias)}d atraso
-                      </Badge>
-                    )}
+                    {(() => {
+                      // Status + dias: concluído mostra em quantos dias foi
+                      // concluído; aberto mostra atraso ou quanto falta.
+                      // (Antes, concluídos antigos ganhavam um selo errado
+                      // de "Xd atraso" porque _s.dias é relativo a hoje.)
+                      if (p.status === "concluido") {
+                        const d =
+                          p.data_conclusao && p.data_abertura
+                            ? Math.max(0, differenceInDays(new Date(p.data_conclusao), new Date(p.data_abertura)))
+                            : null;
+                        return (
+                          <Badge variant="outline" className="text-[10px] shrink-0">
+                            Concluído{d !== null ? ` · ${d}d` : ""}
+                          </Badge>
+                        );
+                      }
+                      const dias = p?._s?.dias;
+                      if (typeof dias === "number" && dias < 0) {
+                        return (
+                          <Badge variant="outline" className="text-[10px] shrink-0 bg-destructive/10 text-destructive border-destructive/30">
+                            Vencido · {Math.abs(dias)}d atraso
+                          </Badge>
+                        );
+                      }
+                      if (typeof dias === "number" && dias === 0) {
+                        return (
+                          <Badge variant="outline" className="text-[10px] shrink-0 bg-destructive/10 text-destructive border-destructive/30">
+                            Vence hoje
+                          </Badge>
+                        );
+                      }
+                      if (typeof dias === "number") {
+                        return (
+                          <Badge variant="outline" className="text-[10px] shrink-0">
+                            Em andamento · faltam {dias}d
+                          </Badge>
+                        );
+                      }
+                      return (
+                        <Badge variant="outline" className="text-[10px] shrink-0">
+                          {p.status === "em_andamento" ? "Em andamento" : "Aberto"}
+                        </Badge>
+                      );
+                    })()}
                     <Badge variant="outline" className="text-[10px] shrink-0">
                       {(p as any).secretarias?.sigla ?? (p as any).secretarias?.nome ?? "—"}
                     </Badge>
@@ -1370,6 +1724,13 @@ function DrillDialog({
                 </li>
               ))}
             </ul>
+          )}
+          {data?.paginar && items.length > visiveis && (
+            <div className="py-3 text-center">
+              <Button variant="outline" size="sm" onClick={() => setVisiveis((v) => v + 100)}>
+                Mostrar mais ({items.length - visiveis} restantes de {items.length})
+              </Button>
+            </div>
           )}
         </div>
       </DialogContent>
