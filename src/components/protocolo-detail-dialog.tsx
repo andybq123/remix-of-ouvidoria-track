@@ -34,7 +34,7 @@ import { MapPointPicker } from "@/components/map-point-picker";
 import { mapDepartmentOf } from "@/lib/map-departments";
 import {
   situacaoProtocolo, situacaoClasses, situacaoLabel, formatDate, calcularSla,
-  PRAZOS, CATEGORIAS, categoriaLabel, categoriaSigla, categoriaBadgeClass, categoriaDoProtocolo, categoriaPersistida,
+  PRAZOS, CATEGORIAS_SELECIONAVEIS, categoriaLabel, categoriaSigla, categoriaBadgeClass, categoriaDoProtocolo, categoriaPersistida,
   type TipoProtocolo, type CategoriaProtocolo,
 } from "@/lib/prazo";
 
@@ -778,7 +778,7 @@ export function ProtocoloDetailDialog({ protocolo: protocoloProp, open, onOpenCh
                 <Select value={form.categoria} onValueChange={(v) => setForm({ ...form, categoria: v })} disabled={form.tipo === "esic"}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {CATEGORIAS.filter(c => form.tipo === "esic" ? c.value === "esic" : c.value !== "esic").map(c => (
+                    {CATEGORIAS_SELECIONAVEIS.filter(c => form.tipo === "esic" ? c.value === "esic" : c.value !== "esic").map(c => (
                       <SelectItem key={c.value} value={c.value}>
                         <span className="font-mono mr-2">{c.sigla}</span>{c.label}
                       </SelectItem>

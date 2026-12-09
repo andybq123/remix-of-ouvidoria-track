@@ -20,7 +20,7 @@ export const CATEGORIAS: {
 }[] = [
   { value: "elogio",            label: "Elogio",               sigla: "E",   badgeClass: "bg-green-600 text-white border-transparent" },
   { value: "reclamacao",        label: "Reclamação",           sigla: "R",   badgeClass: "bg-red-600 text-white border-transparent" },
-  { value: "pedido_informacao", label: "Pedido de informação", sigla: "LAI", badgeClass: "bg-purple-600 text-white border-transparent" },
+  { value: "pedido_informacao", label: "Pedido de informação", sigla: "e-SIC", badgeClass: "bg-purple-600 text-white border-transparent" },
   { value: "esic",              label: "Pedido e-SIC",          sigla: "e-SIC", badgeClass: "bg-teal-700 text-white border-transparent" },
   { value: "denuncia",          label: "Denúncia",             sigla: "D",   badgeClass: "bg-black text-white border-transparent" },
   { value: "solicitacao",       label: "Solicitação",          sigla: "S",   badgeClass: "bg-yellow-400 text-black border-transparent" },
@@ -30,6 +30,12 @@ export const CATEGORIAS: {
 
 export const categoriaLabel = (c: CategoriaProtocolo) =>
   CATEGORIAS.find(x => x.value === c)?.label ?? c;
+
+/** Categorias oferecidas ao classificar (novo protocolo e edição): "Outros" não é
+ * mais selecionável — os registros antigos com essa categoria mantêm o valor e
+ * continuam visíveis em filtros, relatórios e na API, só não podem ser escolhidos
+ * de novo. */
+export const CATEGORIAS_SELECIONAVEIS = CATEGORIAS.filter(c => c.value !== "outros");
 
 export const categoriaSigla = (c: CategoriaProtocolo) =>
   CATEGORIAS.find(x => x.value === c)?.sigla ?? "—";

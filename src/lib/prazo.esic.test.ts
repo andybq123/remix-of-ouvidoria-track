@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { calcularPrazo, categoriaDoProtocolo, categoriaPersistida } from "./prazo";
+import { calcularPrazo, categoriaDoProtocolo, categoriaPersistida, CATEGORIAS, CATEGORIAS_SELECIONAVEIS, categoriaSigla, categoriaLabel } from "./prazo";
+
+describe("categorias selecionáveis", () => {
+  it("não oferece 'Outros' ao classificar, mas mantém o valor para registros antigos", () => {
+    expect(CATEGORIAS_SELECIONAVEIS.map(c => c.value)).not.toContain("outros");
+    expect(CATEGORIAS.map(c => c.value)).toContain("outros");
+    expect(categoriaDoProtocolo("ouvidoria", "outros")).toBe("outros");
+    expect(categoriaLabel("outros")).toBe("Outros");
+  });
+
+  it("exibe pedido de informação como e-SIC, não LAI", () => {
+    expect(categoriaSigla("pedido_informacao")).toBe("e-SIC");
+  });
+});
 
 describe("e-SIC", () => {
   it("mantém categoria estatística própria sem alterar a categoria salva", () => {

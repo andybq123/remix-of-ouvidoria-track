@@ -18,7 +18,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { calcularPrazo, situacaoProtocolo, situacaoClasses, situacaoLabel, formatDate, gerarNumeroProtocolo, PRAZOS, CATEGORIAS, categoriaLabel, categoriaSigla, categoriaBadgeClass, categoriaDoProtocolo, categoriaPersistida, type TipoProtocolo, type CategoriaProtocolo } from "@/lib/prazo";
+import { calcularPrazo, situacaoProtocolo, situacaoClasses, situacaoLabel, formatDate, gerarNumeroProtocolo, PRAZOS, CATEGORIAS, CATEGORIAS_SELECIONAVEIS, categoriaLabel, categoriaSigla, categoriaBadgeClass, categoriaDoProtocolo, categoriaPersistida, type TipoProtocolo, type CategoriaProtocolo } from "@/lib/prazo";
 import { termosBusca } from "@/lib/search-protocolos";
 import { validarFiltrosProtocolos, protocolosPaginaOptions, PROTOCOLOS_PAGE_SIZE, type FiltrosProtocolos } from "@/lib/protocolos-listagem";
 import { SlaBadge } from "@/components/sla-badge";
@@ -554,7 +554,7 @@ function NovoProtocoloDialog({ secretarias, locais }: { secretarias: any[]; loca
             <Select value={categoria} onValueChange={v => setCategoria(v as CategoriaProtocolo)} disabled={tipo === "esic"}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                {CATEGORIAS.filter(c => tipo === "esic" ? c.value === "esic" : c.value !== "esic").map(c => (
+                {CATEGORIAS_SELECIONAVEIS.filter(c => tipo === "esic" ? c.value === "esic" : c.value !== "esic").map(c => (
                   <SelectItem key={c.value} value={c.value}>
                     <span className="font-mono mr-2">{c.sigla}</span>{c.label}
                   </SelectItem>
