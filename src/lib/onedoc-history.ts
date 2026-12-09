@@ -11,6 +11,8 @@ export type OnedocResultado = {
   setor_atual_nome?: string | null;
   /** Dúvida de despacho: destino ambíguo ou sem match — setor não alterado, usuário decide. */
   despacho_duvida?: string | null;
+  /** Observação da conferência (ex.: protocolo resolvido e encaminhado ao cidadão, aguardando encerramento). */
+  observacao?: string | null;
 };
 export type OnedocContexto = {
   escopo?: string; secretarias?: { id: string | null; nome: string }[];

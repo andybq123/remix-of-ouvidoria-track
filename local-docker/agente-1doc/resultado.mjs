@@ -29,5 +29,10 @@ export function resultadoConferencia(protocolo, atualizacao, analise, fonte, ago
     setor_atual_novo: secAtualNovo,
     setor_atual_nome: extra.setor_atual_nome ?? null,
     despacho_duvida: extra.despacho_duvida ?? null,
+    // Cabeçalho ignorado "Requer agente anônimo" (2026-12-09): o protocolo
+    // já foi resolvido e encaminhado ao cidadão, aguardando encerramento —
+    // não é "deu baixa" e nunca conclui nada por si só; fica só o registro
+    // no resultado da conferência (sem campo novo no banco, sem mudar status).
+    observacao: analise.cabecalhoIgnorado?.motivo === "requerente-anonimo" ? "Resolvida, encaminhada ao cidadão, aguardando encerramento." : null,
   };
 }
