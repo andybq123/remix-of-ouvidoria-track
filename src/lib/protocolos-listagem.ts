@@ -15,7 +15,7 @@ export function validarFiltrosProtocolos(search: Partial<Record<"busca" | "statu
     busca: typeof search.busca === "number" && Number.isFinite(search.busca) ? String(search.busca) : text("busca"),
     status: option("status", ["todos", "aberto", "em_andamento", "concluido"]),
     tipo: option("tipo", ["todos", "ouvidoria", "lai", "esic"]),
-    categoria: option("categoria", ["todos", "elogio", "reclamacao", "pedido_informacao", "esic", "denuncia", "solicitacao", "sugestao", "outros"]),
+    categoria: option("categoria", ["todos", "elogio", "reclamacao", "denuncia", "solicitacao", "sugestao"]),
     secretaria: /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(text("secretaria")) ? text("secretaria") : "todos",
     mes: /^(\d{4}-(0[1-9]|1[0-2])|all|antigos)$/.test(mes) ? mes : currentMonthValue(),
     dataIni: date("dataIni"), dataFim: date("dataFim"),

@@ -18,7 +18,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { calcularPrazo, situacaoProtocolo, situacaoClasses, situacaoLabel, formatDate, gerarNumeroProtocolo, PRAZOS, CATEGORIAS, CATEGORIAS_SELECIONAVEIS, categoriaLabel, categoriaSigla, categoriaBadgeClass, categoriaDoProtocolo, categoriaPersistida, type TipoProtocolo, type CategoriaProtocolo } from "@/lib/prazo";
+import { calcularPrazo, situacaoProtocolo, situacaoClasses, situacaoLabel, formatDate, gerarNumeroProtocolo, PRAZOS, CATEGORIAS, CATEGORIAS_SELECIONAVEIS, CATEGORIAS_FILTRO_PROTOCOLOS, categoriaLabel, categoriaSigla, categoriaBadgeClass, categoriaDoProtocolo, categoriaPersistida, type TipoProtocolo, type CategoriaProtocolo } from "@/lib/prazo";
 import { termosBusca } from "@/lib/search-protocolos";
 import { validarFiltrosProtocolos, protocolosPaginaOptions, PROTOCOLOS_PAGE_SIZE, type FiltrosProtocolos } from "@/lib/protocolos-listagem";
 import { SlaBadge } from "@/components/sla-badge";
@@ -187,7 +187,7 @@ function ProtocolosPage() {
           <SelectTrigger className="w-[200px]"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="todos">Todas as categorias</SelectItem>
-            {CATEGORIAS.map(c => (
+            {CATEGORIAS_FILTRO_PROTOCOLOS.map(c => (
               <SelectItem key={c.value} value={c.value}>
                 <span className="font-mono mr-2">{c.sigla}</span>{c.label}
               </SelectItem>

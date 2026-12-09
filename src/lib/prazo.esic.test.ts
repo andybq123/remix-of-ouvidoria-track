@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calcularPrazo, categoriaDoProtocolo, categoriaPersistida, CATEGORIAS, CATEGORIAS_SELECIONAVEIS, categoriaSigla, categoriaLabel } from "./prazo";
+import { calcularPrazo, categoriaDoProtocolo, categoriaPersistida, CATEGORIAS, CATEGORIAS_SELECIONAVEIS, CATEGORIAS_FILTRO_PROTOCOLOS, categoriaSigla, categoriaLabel } from "./prazo";
 
 describe("categorias selecionáveis", () => {
   it("não oferece 'Outros' ao classificar, mas mantém o valor para registros antigos", () => {
@@ -14,6 +14,13 @@ describe("categorias selecionáveis", () => {
   });
 });
 
+describe("filtro de categorias da tela de Protocolos", () => {
+  it("não oferece Outros nem as categorias de informação", () => {
+    expect(CATEGORIAS_FILTRO_PROTOCOLOS.map(c => c.value).sort()).toEqual(
+      ["denuncia", "elogio", "reclamacao", "solicitacao", "sugestao"],
+    );
+  });
+});
 describe("e-SIC", () => {
   it("mantém categoria estatística própria sem alterar a categoria salva", () => {
     expect(categoriaDoProtocolo("esic", "pedido_informacao")).toBe("esic");
