@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { type CategoriaProtocolo, situacaoProtocolo, formatDate, PRAZOS, type TipoProtocolo } from "@/lib/prazo";
 import { Download, BarChart3, ChevronRight, FileText, Search, X } from "lucide-react";
-import * as XLSX from "xlsx";
+import { variacaoPercentual, formatarVariacao, resumoExecutivo } from "@/lib/relatorio-resumo";
+import { exportarExcel, cabecalhoPDF, rodapeAssinaturaPDF } from "@/lib/relatorio-export";
 import {
   Bar,
   Line,
@@ -158,6 +159,18 @@ function RelatoriosPage() {
     }).sort((a, b) => b.total - a.total);
   }, [secretarias, doAno]);
 
+  // Período e filtros ativos, usados no resumo executivo e nas exportações.
+  const periodoTexto = mes === "all" ? `Ano de ${ano}` : `${MESES_FULL[parseInt(mes, 10) - 1]} de ${ano}`;
+  const filtrosDescricao: string[] = [];
+  if (q) filtrosDescricao.push(`busca:"${q}"`);
+  if (fCategoria !== "all") filtrosDescricao.push(`categoria:${rotuloCategoriaRelatorio(fCategoria as CategoriaProtocolo)}`);
+  if (fTipo !== "all") filtrosDescricao.push(`tipo:${PRAZOS[fTipo as TipoProtocolo]?.label}`);
+  if (fStatus !== "all") filtrosDescricao.push(`status:${fStatus}`);
+  if (fSecretaria !== "all") {
+    const s = secretarias.find((x: any) => x.id === fSecretaria);
+    if (s) filtrosDescricao.push(`secretaria:${(s as any).nome}`);
+  }
+
   function exportComparativoMensal() {
     const rows: any[] = [];
     CATEGORIAS_RELATORIO.forEach(c => {
@@ -166,10 +179,10 @@ function RelatoriosPage() {
       row.Total = comparativoMensal[c.value].reduce((a, b) => a + b, 0);
       rows.push(row);
     });
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, `Comparativo ${ano}`);
-    XLSX.writeFile(wb, `comparativo-mensal-${ano}.xlsx`);
+    exportarExcel(`comparativo-mensal-${ano}.xlsx`, [
+      { nome: "Resumo", linhas: linhasResumoExcel() },
+      { nome: `Comparativo ${ano}`, linhas: rows },
+    ]);
   }
 
   function exportResumoSecretaria() {
@@ -178,14 +191,15 @@ function RelatoriosPage() {
       MESES.forEach((m, i) => r[m] = s.meses[i]);
       CATEGORIAS_RELATORIO.forEach(c => r[c.label] = s.porCat[c.value]);
       r.Total = s.total;
-      r.Abertos = s.abertos;
       r.Concluidos = s.concluidos;
+      r["% concluído"] = s.total > 0 ? `${((s.concluidos / s.total) * 100).toFixed(0)}%` : "—";
+      r.Abertos = s.abertos;
       return r;
     });
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, `Por secretaria ${ano}`);
-    XLSX.writeFile(wb, `resumo-secretarias-${ano}.xlsx`);
+    exportarExcel(`resumo-secretarias-${ano}.xlsx`, [
+      { nome: "Resumo", linhas: linhasResumoExcel() },
+      { nome: `Por secretaria ${ano}`, linhas: rows },
+    ]);
   }
 
   const totalMes = MESES.map((_, i) =>
@@ -320,100 +334,77 @@ function RelatoriosPage() {
       "Prorrogado": p.prorrogado ? "Sim" : "Não",
       "Status": p.status,
     }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Atrasadas");
-    XLSX.writeFile(wb, `protocolos-atrasadas-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    exportarExcel(`protocolos-atrasadas-${new Date().toISOString().slice(0, 10)}.xlsx`, [
+      { nome: "Resumo", linhas: linhasResumoExcel() },
+      { nome: "Atrasadas", linhas: rows },
+    ]);
   }
 
-  // Exportações PDF
-  function pdfHeader(doc: jsPDF, titulo: string) {
-    doc.setFontSize(14); doc.setFont("helvetica", "bold");
-    doc.text(titulo, 40, 40);
-    doc.setFontSize(9); doc.setFont("helvetica", "normal");
-    doc.text(`Gerado em ${new Date().toLocaleString("pt-BR")}`, 40, 56);
-    if (filtrosAtivos) {
-      const partes: string[] = [];
-      if (q) partes.push(`busca:"${q}"`);
-      if (fCategoria !== "all") partes.push(`categoria:${rotuloCategoriaRelatorio(fCategoria as CategoriaProtocolo)}`);
-      if (fTipo !== "all") partes.push(`tipo:${PRAZOS[fTipo as TipoProtocolo]?.label}`);
-      if (fStatus !== "all") partes.push(`status:${fStatus}`);
-      if (fSecretaria !== "all") {
-        const s = secretarias.find((x: any) => x.id === fSecretaria);
-        if (s) partes.push(`secretaria:${(s as any).nome}`);
-      }
-      doc.text(`Filtros: ${partes.join(" · ")}`, 40, 68);
-    }
-  }
-
-  function pdfSignature(doc: jsPDF) {
-    const pageCount = doc.getNumberOfPages();
-    const pageHeight = doc.internal.pageSize.getHeight();
+  // Seção "Resumo executivo" no início do PDF; devolve o Y livre após a seção.
+  function secaoResumoExecutivoPDF(doc: jsPDF, startY: number): number {
     const pageWidth = doc.internal.pageSize.getWidth();
-    // hash simples do conteúdo+timestamp para identificar o documento
-    const seed = `${userInfo?.id ?? "anon"}|${Date.now()}|${Math.random()}`;
-    let h = 0;
-    for (let i = 0; i < seed.length; i++) h = ((h << 5) - h + seed.charCodeAt(i)) | 0;
-    const hash = Math.abs(h).toString(36).toUpperCase().padStart(8, "0");
-    const docId = `DOC-${new Date().getFullYear()}-${hash}`;
-    for (let i = 1; i <= pageCount; i++) {
-      doc.setPage(i);
-      doc.setDrawColor(200);
-      doc.line(40, pageHeight - 60, pageWidth - 40, pageHeight - 60);
-      doc.setFontSize(8); doc.setFont("helvetica", "normal");
-      doc.text(
-        `Assinado eletronicamente por: ${userInfo?.nome ?? "—"}${userInfo?.email ? ` <${userInfo.email}>` : ""}`,
-        40, pageHeight - 46
-      );
-      doc.text(`Documento: ${docId}  ·  Emitido em ${new Date().toLocaleString("pt-BR")}`, 40, pageHeight - 34);
-      doc.text(`Página ${i} de ${pageCount}`, pageWidth - 40, pageHeight - 34, { align: "right" });
+    doc.setFontSize(11);
+    doc.setFont("helvetica", "bold");
+    doc.text("Resumo executivo", 40, startY);
+    doc.setFontSize(9);
+    doc.setFont("helvetica", "normal");
+    let y = startY + 16;
+    for (const d of destaquesResumo) {
+      const linhas = doc.splitTextToSize(`•  ${d}`, pageWidth - 80);
+      doc.text(linhas, 40, y);
+      y += linhas.length * 12 + 2;
     }
+    return y + 6;
   }
 
   function exportComparativoPDF() {
     const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
-    pdfHeader(doc, `Comparativo mensal — ${ano}`);
+    let y = cabecalhoPDF(doc, { titulo: `Comparativo mensal — ${ano}`, periodo: periodoTexto, filtros: filtrosDescricao });
+    y = secaoResumoExecutivoPDF(doc, y);
     autoTable(doc, {
-      startY: filtrosAtivos ? 84 : 70,
-      head: [["Categoria", ...MESES, "Total"]],
+      startY: y,
+      head: [["Categoria", ...MESES, "Total", "% do total"]],
       body: CATEGORIAS_RELATORIO.map(c => {
         const row = comparativoMensal[c.value];
-        return [c.label, ...row.map(String), String(row.reduce((a, b) => a + b, 0))];
+        const total = row.reduce((a, b) => a + b, 0);
+        return [c.label, ...row.map(String), String(total), totalAno > 0 ? `${((total / totalAno) * 100).toFixed(0)}%` : "—"];
       }),
-      foot: [["Total", ...totalMes.map(String), String(totalMes.reduce((a, b) => a + b, 0))]],
+      foot: [["Total", ...totalMes.map(String), String(totalMes.reduce((a, b) => a + b, 0)), "100%"]],
       headStyles: { fillColor: [59, 130, 246] },
       footStyles: { fillColor: [226, 232, 240], textColor: 20, fontStyle: "bold" },
       styles: { fontSize: 9 },
     });
-    pdfSignature(doc);
+    rodapeAssinaturaPDF(doc, userInfo);
     doc.save(`comparativo-mensal-${ano}.pdf`);
   }
 
   function exportSecretariasPDF() {
     const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
-    pdfHeader(doc, `Resumo por secretaria — ${ano}`);
+    let y = cabecalhoPDF(doc, { titulo: `Resumo por secretaria — ${ano}`, periodo: periodoTexto, filtros: filtrosDescricao });
+    y = secaoResumoExecutivoPDF(doc, y);
     autoTable(doc, {
-      startY: filtrosAtivos ? 84 : 70,
-      head: [["Secretaria", ...CATEGORIAS_RELATORIO.map(c => c.label), "Total", "Abertos", "Concluídos"]],
+      startY: y,
+      head: [["Secretaria", ...CATEGORIAS_RELATORIO.map(c => c.label), "Total", "Concluídos", "% concluído", "Abertos"]],
       body: resumoSecretaria.map(s => [
         s.nome,
         ...CATEGORIAS_RELATORIO.map(c => String(s.porCat[c.value] ?? 0)),
         String(s.total),
-        String(s.abertos),
         String(s.concluidos),
+        s.total > 0 ? `${((s.concluidos / s.total) * 100).toFixed(0)}%` : "—",
+        String(s.abertos),
       ]),
       headStyles: { fillColor: [16, 185, 129] },
       styles: { fontSize: 8 },
     });
-    pdfSignature(doc);
+    rodapeAssinaturaPDF(doc, userInfo);
     doc.save(`resumo-secretarias-${ano}.pdf`);
   }
 
   function exportAtrasadasPDF() {
     const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
-    pdfHeader(doc, `Protocolos atrasados (${atrasadas.length})`);
+    const y = cabecalhoPDF(doc, { titulo: `Protocolos atrasados (${atrasadas.length})`, periodo: periodoTexto, filtros: filtrosDescricao });
     autoTable(doc, {
-      startY: filtrosAtivos ? 84 : 70,
+      startY: y,
       head: [["Nº", "Nº e-SIC", "Tipo", "Categoria", "Secretaria", "Assunto", "Aberto", "Prazo", "Atraso"]],
       body: atrasadas.map(p => [
         p.numero,
@@ -429,7 +420,7 @@ function RelatoriosPage() {
       headStyles: { fillColor: [239, 68, 68] },
       styles: { fontSize: 8 },
     });
-    pdfSignature(doc);
+    rodapeAssinaturaPDF(doc, userInfo);
     doc.save(`atrasados-${new Date().toISOString().slice(0, 10)}.pdf`);
   }
 
@@ -442,6 +433,45 @@ function RelatoriosPage() {
     if (isAntigo(p)) return isAntigoAtrasada(p);
     return situacaoProtocolo(p as any).situacao === "vencido";
   }).length;
+
+  // Variação do total vs ano anterior, no mesmo mês quando um mês está selecionado.
+  const totalAnoAnteriorComparavel = mes === "all"
+    ? totalMesAnoAnterior.reduce((a, b) => a + b, 0)
+    : totalMesAnoAnterior[parseInt(mes, 10) - 1] ?? 0;
+  const variacaoTotal = variacaoPercentual(totalAno, totalAnoAnteriorComparavel);
+  const taxaConclusaoAno = totalAno > 0 ? (concluidosAno / totalAno) * 100 : 0;
+  const maiorAtrasoDias = atrasadas.length > 0
+    ? Math.max(...atrasadas.map(p => Math.abs(p._s.dias)))
+    : 0;
+
+  const destaquesResumo = useMemo(() => resumoExecutivo({
+    total: totalAno,
+    concluidos: concluidosAno,
+    abertos: abertosAno,
+    vencidos: vencidosAno,
+    porSecretaria: resumoSecretaria.map(s => ({ nome: s.nome, total: s.total })),
+    porCategoria: CATEGORIAS_RELATORIO.map(c => ({
+      label: c.label,
+      total: comparativoMensal[c.value].reduce((a, b) => a + b, 0),
+    })),
+    porMes: totalMes,
+    maiorAtrasoDias,
+  }), [totalAno, concluidosAno, abertosAno, vencidosAno, resumoSecretaria, comparativoMensal, totalMes, maiorAtrasoDias]);
+
+  // Linhas da aba "Resumo" dos Excels multi-aba.
+  function linhasResumoExcel(): Record<string, unknown>[] {
+    const linhas: Record<string, unknown>[] = [
+      { Item: "Período", Valor: periodoTexto },
+      { Item: "Filtros", Valor: filtrosDescricao.length > 0 ? filtrosDescricao.join(" · ") : "Nenhum" },
+      { Item: "Total", Valor: totalAno },
+      { Item: "Concluídos", Valor: `${concluidosAno} (${taxaConclusaoAno.toFixed(0)}%)` },
+      { Item: "Em aberto", Valor: abertosAno },
+      { Item: "Vencidos", Valor: vencidosAno },
+      { Item: "Variação vs ano anterior", Valor: variacaoTotal === null ? "Sem base no ano anterior" : formatarVariacao(variacaoTotal) },
+    ];
+    destaquesResumo.forEach((d, i) => linhas.push({ Item: `Destaque ${i + 1}`, Valor: d }));
+    return linhas;
+  }
 
   return (
     <div className="space-y-4">
@@ -520,11 +550,22 @@ function RelatoriosPage() {
         </Card>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <Card><CardContent className="pt-4"><div className="text-xs text-muted-foreground">Total {ano}</div><div className="text-2xl font-bold">{totalAno}</div></CardContent></Card>
-          <Card><CardContent className="pt-4"><div className="text-xs text-muted-foreground">Concluídos</div><div className="text-2xl font-bold text-green-600">{concluidosAno}</div></CardContent></Card>
+          <Card><CardContent className="pt-4"><div className="text-xs text-muted-foreground">Total {ano}</div><div className="text-2xl font-bold">{totalAno}</div><div className="text-xs text-muted-foreground mt-1">{variacaoTotal === null ? "sem base no ano anterior" : `${formatarVariacao(variacaoTotal)} vs ${anoAnt}`}</div></CardContent></Card>
+          <Card><CardContent className="pt-4"><div className="text-xs text-muted-foreground">Concluídos</div><div className="text-2xl font-bold text-green-600">{concluidosAno}</div><div className="text-xs text-muted-foreground mt-1">{taxaConclusaoAno.toFixed(0)}% do total</div></CardContent></Card>
           <Card><CardContent className="pt-4"><div className="text-xs text-muted-foreground">Em aberto</div><div className="text-2xl font-bold text-blue-600">{abertosAno}</div></CardContent></Card>
-          <Card><CardContent className="pt-4"><div className="text-xs text-muted-foreground">Vencidos</div><div className="text-2xl font-bold text-destructive">{vencidosAno}</div></CardContent></Card>
+          <Card><CardContent className="pt-4"><div className="text-xs text-muted-foreground">Vencidos</div><div className="text-2xl font-bold text-destructive">{vencidosAno}</div><div className="text-xs text-muted-foreground mt-1">{vencidosAno > 0 ? `maior atraso: ${maiorAtrasoDias}d` : "nenhum vencido"}</div></CardContent></Card>
         </div>
+
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-base">Resumo executivo — {periodoTexto}</CardTitle></CardHeader>
+          <CardContent>
+            <ul className="space-y-1 text-sm">
+              {destaquesResumo.map((d, i) => (
+                <li key={i} className="flex gap-2"><span className="text-muted-foreground shrink-0">•</span><span>{d}</span></li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
 
         <TabsList>
           <TabsTrigger value="mensal">Comparativo mensal</TabsTrigger>
@@ -624,6 +665,7 @@ function RelatoriosPage() {
                     <th className="py-2 px-2 font-medium">Categoria</th>
                     {MESES.map(m => <th key={m} className="py-2 px-2 font-medium text-center text-xs">{m}</th>)}
                     <th className="py-2 px-2 font-medium text-center">Total</th>
+                    <th className="py-2 px-2 font-medium text-center">% do total</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -645,6 +687,7 @@ function RelatoriosPage() {
                           <td key={i} className="py-2 px-2 text-center text-xs tabular-nums">{v || "—"}</td>
                         ))}
                         <td className="py-2 px-2 text-center font-semibold">{total}</td>
+                        <td className="py-2 px-2 text-center text-xs tabular-nums">{totalAno > 0 ? `${((total / totalAno) * 100).toFixed(0)}%` : "—"}</td>
                       </tr>
                     );
                   })}
@@ -652,6 +695,7 @@ function RelatoriosPage() {
                     <td className="py-2 px-2">Total</td>
                     {totalMes.map((v, i) => <td key={i} className="py-2 px-2 text-center text-xs tabular-nums">{v || "—"}</td>)}
                     <td className="py-2 px-2 text-center">{totalMes.reduce((a, b) => a + b, 0)}</td>
+                    <td className="py-2 px-2 text-center">{totalAno > 0 ? "100%" : "—"}</td>
                   </tr>
                 </tbody>
               </table>
@@ -678,6 +722,8 @@ function RelatoriosPage() {
                       <th key={c.value} className="py-2 px-2 font-medium text-center text-xs">{c.label.split(" ")[0]}</th>
                     ))}
                     <th className="py-2 px-2 font-medium text-center">Total</th>
+                    <th className="py-2 px-2 font-medium text-center">Concluídos</th>
+                    <th className="py-2 px-2 font-medium text-center">% concluído</th>
                     <th className="py-2 px-2 font-medium text-center text-destructive">Abertos</th>
                   </tr>
                 </thead>
@@ -696,6 +742,8 @@ function RelatoriosPage() {
                         <td key={c.value} className="py-2 px-2 text-center tabular-nums text-xs">{s.porCat[c.value as CategoriaProtocolo] || "—"}</td>
                       ))}
                       <td className="py-2 px-2 text-center font-semibold">{s.total || "—"}</td>
+                      <td className="py-2 px-2 text-center font-semibold text-green-600">{s.concluidos || "—"}</td>
+                      <td className="py-2 px-2 text-center tabular-nums text-xs">{s.total > 0 ? `${((s.concluidos / s.total) * 100).toFixed(0)}%` : "—"}</td>
                       <td className="py-2 px-2 text-center font-semibold text-destructive">{s.abertos || "—"}</td>
                     </tr>
                   ))}

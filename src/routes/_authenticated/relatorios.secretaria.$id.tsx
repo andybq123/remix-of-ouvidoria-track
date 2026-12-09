@@ -13,6 +13,7 @@ import { ChartTooltipContent } from "@/components/chart-tooltip";
 import { situacaoProtocolo, formatDate, PRAZOS, type TipoProtocolo } from "@/lib/prazo";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import { exportarExcel, cabecalhoPDF, rodapeAssinaturaPDF } from "@/lib/relatorio-export";
 import { fetchAllPaginated } from "@/lib/fetch-all";
 import { sortProtocolosPorNumero } from "@/lib/sort-protocolos";
 
@@ -42,6 +43,16 @@ function SecretariaRelatorio() {
   const { data: secretaria } = useQuery({
     queryKey: ["secretaria", id],
     queryFn: async () => (await supabase.from("secretarias").select("*").eq("id", id).maybeSingle()).data,
+  });
+
+  const { data: userInfo } = useQuery({
+    queryKey: ["me"],
+    queryFn: async () => {
+      const { data } = await supabase.auth.getUser();
+      if (!data.user) return null;
+      const { data: p } = await supabase.from("profiles").select("nome,email").eq("id", data.user.id).maybeSingle();
+      return { id: data.user.id, email: data.user.email, nome: p?.nome ?? data.user.email };
+    },
   });
 
   const { data: protocolosAll = [] } = useQuery({
@@ -84,6 +95,8 @@ function SecretariaRelatorio() {
     if (localId === "__sem__") return { id: "__sem__", nome: "Sem unidade" };
     return (locais as any[]).find(l => l.id === localId) ?? null;
   }, [localId, locais]);
+
+  const periodoTexto = mes === "all" ? `Ano ${ano}` : `${MESES_FULL[parseInt(mes, 10) - 1]}/${ano}`;
 
   // Estatísticas exclusivas da unidade selecionada
   const unidadeDetalhe = useMemo(() => {
@@ -227,16 +240,14 @@ function SecretariaRelatorio() {
   function exportPDF() {
     if (!secretaria) return;
     const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
-    const pageWidth = doc.internal.pageSize.getWidth();
-
-    doc.setFontSize(16);
-    doc.setFont("helvetica", "bold");
-    doc.text(`Relatório — ${secretaria.nome}`, 40, 50);
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    let y = 70;
-    if (secretaria.sigla) { doc.text(`Sigla: ${secretaria.sigla}`, 40, y); y += 14; }
-    doc.text(`Gerado em: ${new Date().toLocaleString("pt-BR")}`, 40, y); y += 20;
+    const filtros: string[] = [];
+    if ((secretaria as any).sigla) filtros.push(`Sigla: ${(secretaria as any).sigla}`);
+    if (localSelecionado) filtros.push(`Unidade: ${localSelecionado.nome}`);
+    const y = cabecalhoPDF(doc, {
+      titulo: `Relatório — ${secretaria.nome}`,
+      periodo: periodoTexto,
+      filtros,
+    });
 
     // Resumo
     autoTable(doc, {
@@ -280,7 +291,40 @@ function SecretariaRelatorio() {
       headStyles: { fillColor: [239, 68, 68] },
     });
 
+    rodapeAssinaturaPDF(doc, userInfo);
     doc.save(`relatorio-${secretaria.nome.replace(/\s+/g, "-").toLowerCase()}-${new Date().toISOString().slice(0, 10)}.pdf`);
+  }
+
+  function exportExcel() {
+    if (!secretaria) return;
+    const linhasResumo: Record<string, unknown>[] = [
+      { Item: "Secretaria", Valor: secretaria.nome },
+      { Item: "Período", Valor: periodoTexto },
+      ...(localSelecionado ? [{ Item: "Unidade", Valor: localSelecionado.nome }] : []),
+      { Item: "Total", Valor: stats.total },
+      { Item: "Abertos", Valor: stats.abertos },
+      { Item: "Concluídos", Valor: stats.concluidos },
+      { Item: "Vencidos", Valor: stats.vencidos },
+      { Item: "No prazo", Valor: stats.noPrazo },
+    ];
+    exportarExcel(`relatorio-${secretaria.nome.replace(/\s+/g, "-").toLowerCase()}-${new Date().toISOString().slice(0, 10)}.xlsx`, [
+      { nome: "Resumo", linhas: linhasResumo },
+      { nome: "Por categoria", linhas: categoriaData.map(c => ({ Categoria: c.name, Quantidade: c.value })) },
+      { nome: "Por tipo", linhas: tipoData.map(t => ({ Tipo: t.name, Quantidade: t.value })) },
+      {
+        nome: "Protocolos",
+        linhas: stats.enriched.map(p => ({
+          "Nº": p.numero,
+          "Nº e-SIC": p.numero_esic ?? "",
+          "Data": formatDate(p.data_abertura),
+          "Tipo": PRAZOS[p.tipo as TipoProtocolo]?.label ?? p.tipo,
+          "Categoria": rotuloCategoriaRelatorio(categoriaRelatorio(p.tipo, p.categoria)),
+          "Assunto": p.assunto ?? "",
+          "Status": p.status,
+          "Situação": p.status === "concluido" ? "Concluído" : (p._s.situacao === "vencido" ? `Atrasado ${Math.abs(p._s.dias)}d` : `${p._s.dias}d restantes`),
+        })),
+      },
+    ]);
   }
 
   if (!secretaria) {
@@ -331,6 +375,9 @@ function SecretariaRelatorio() {
           )}
           <Button onClick={exportPDF}>
             <FileText className="h-4 w-4 mr-1" /> Exportar PDF
+          </Button>
+          <Button onClick={exportExcel} variant="outline">
+            <Download className="h-4 w-4 mr-1" /> Exportar Excel
           </Button>
         </div>
       </div>
