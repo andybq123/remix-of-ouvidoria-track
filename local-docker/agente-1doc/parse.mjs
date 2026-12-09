@@ -1,5 +1,6 @@
 // Lê o texto da página de uma ouvidoria no 1Doc e encontra baixa e arquivamento.
 // Compartilhado pelo agente da VPS e pelos testes do app.
+import { ORGANOGRAMA_PMB } from "./organograma-pmb.mjs";
 
 const RE_CARIMBO = /(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/g;
 
@@ -198,7 +199,10 @@ export function assuntoComNomeDeSecretaria(assunto, secretarias) {
 // dúvida volta em `duvida` para o usuário decidir (WhatsApp).
 // Limites conhecidos: despachos sem verbo de encaminhamento ("para análise",
 // "aguardando retorno") não são lidos; destino de uma só palavra ("Saúde")
-// não casa — precisa do nome completo, da sigla ou do local.
+// não casa — precisa do nome completo, da sigla ou do local. O organograma
+// da PMB (organograma-pmb.mjs) amplia o match: caminho de siglas
+// ("SMS - DVS - VGS") e nome do setor ("Diretoria de Vigilância em
+// Saúde"); o local só resolve quando o caminho identifica UMA entrada.
 
 const RE_CARIMBO_LOCAL = /(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/g;
 const RE_ENCAMINHAMENTO = /\b(encaminhad[oa]s?|encaminhou|encaminhar|remetid[oa]s?|remeteu|remeter|redirecionad[oa]s?|transferid[oa]s?|transferiu|transferir|enviad[oa]s?|enviou|enviar|direcionad[oa]s?)\b[^.\n]{0,160}?\b(?:para|ao|à|aos|às)\s+([^\n,;]{3,120})/i;
@@ -428,6 +432,161 @@ function casaAlias(alias, dw) {
   return false;
 }
 
+// ---------------------------------------------------------------------------
+// Organograma da PMB (2026-12-08)
+// ---------------------------------------------------------------------------
+// O 1Doc usa os caminhos do organograma ("SMS - DVS - VGS - Vigilância
+// Sanitária", "SEPLAN - DAF - DCU - Diretoria de Controle Urbanístico") e
+// o cadastro do OuviDesk só tem 34 secretarias e 82 locais — o caminho
+// completo do 1Doc nem sempre casa direto. O organograma (organograma-pmb.mjs,
+// gerado de ~/workspace/organograma-pmb.md) resolve o destino em dois
+// passos: (1) caminho de siglas, do mais específico para o mais curto;
+// (2) nome do setor. O local só é resolvido quando o caminho identifica
+// UMA entrada e o nome dela casa com um local da secretaria (ex.:
+// "SMS - DVS - VGS" -> Vigilância Sanitária; "SMS - DVS" sozinho é a
+// diretoria, não um local, e fica só na secretaria). Nome de uma só
+// palavra ("Saúde", "Administrativo") nunca casa — mesma regra do match
+// direto. Destino que cai em duas secretarias é ambíguo, nunca inventado.
+
+const RE_SEGMENTO_SIGLA = /^[A-ZÀ-Ú0-9][A-ZÀ-Ú0-9ªº .()/\\-]{0,15}$/;
+const ehSegmentoSigla = (seg) => seg.length >= 2 && !/[a-zà-ú]/.test(seg) && RE_SEGMENTO_SIGLA.test(seg);
+// Segmento de sigla com ao menos 2 caracteres ("S" solto de "SubOuvidoria"
+// não pode virar segmento — sem isso o caminho "SOSU - OUV - CU" virava
+// "SOSU - OUV - CU - S" e era descartado).
+const SEG_SIGLA = "[A-ZÀ-Ú0-9ªº][A-ZÀ-Ú0-9ªº.()/\\-]+(?: [A-ZÀ-Ú0-9ªº.()/]+)?";
+const RE_CAMINHO_SIGLAS_G = new RegExp(`\\b${SEG_SIGLA}(?:\\s+-\\s+${SEG_SIGLA}){1,5}`, "g");
+/** Caminhos de siglas de um texto ("SMS - DVS - VGS"), do mais longo ao mais curto. */
+export function extrairCaminhosSiglas(texto) {
+  const out = [];
+  RE_CAMINHO_SIGLAS_G.lastIndex = 0;
+  for (const m of String(texto || "").matchAll(RE_CAMINHO_SIGLAS_G)) {
+    const segs = m[0].split(/\s+-\s+/).map((s) => s.replace(/[.\\s]+$/g, "").trim()).filter(Boolean);
+    if (segs.length >= 2 && segs.every(ehSegmentoSigla) && !out.some((o) => o.join(" - ") === segs.join(" - "))) out.push(segs);
+  }
+  out.sort((a, b) => b.length - a.length);
+  return out;
+}
+
+/** Secretaria do cadastro cuja sigla é o topo do caminho ("GAB-VP" -> GAB). */
+function secretariaPorTopo(topo, secretarias) {
+  const cands = [...new Set([topo, String(topo).split(/[-/]/)[0]])].map((t) => norm(t)).filter(Boolean);
+  for (const c of cands) {
+    const secs = (secretarias || []).filter((s) => {
+      const sSigla = norm(s.sigla || String(s.nome || "").split(/\s*-\s*/)[0]);
+      return sSigla && sSigla === c;
+    });
+    if (secs.length === 1) return secs[0];
+  }
+  return null;
+}
+
+/** Local da secretaria cujo nome casa com o nome da entrada do organograma. */
+function localPorNomeOrganograma(entrada, secretaria, locais) {
+  const nw = palavras(entrada.nome);
+  if (!nw.length) return null;
+  for (const loc of (locais || []).filter((l) => l.secretaria_id === secretaria.id)) {
+    const lw = palavras(loc.nome);
+    if (!lw.length) continue;
+    if (sequenciaContigua(lw, nw) || sequenciaContigua(nw, lw)) return loc;
+  }
+  return null;
+}
+
+/** Resolve as entradas do organograma para uma secretaria do cadastro. */
+function resolverEntradasOrganograma(entradas, secretarias, locais, destino) {
+  const porSec = new Map();
+  for (const e of entradas) {
+    const sec = secretariaPorTopo(e.topo, secretarias);
+    if (!sec) continue;
+    if (!porSec.has(sec.id)) porSec.set(sec.id, []);
+    porSec.get(sec.id).push(e);
+  }
+  if (!porSec.size) return null;
+  if (porSec.size > 1) {
+    return { tipo: "ambiguo", destino, candidatos: [...porSec.values()].flat().map((e) => e.nome).slice(0, 3) };
+  }
+  const [secId, ents] = [...porSec.entries()][0];
+  const sec = (secretarias || []).find((s) => s.id === secId);
+  if (ents.length === 1) {
+    const loc = localPorNomeOrganograma(ents[0], sec, locais);
+    if (loc) {
+      return { tipo: "local", secretaria_id: secId, local_id: loc.id, nome: loc.nome, secretaria_nome: sec?.nome ?? null, local_nome: loc.nome };
+    }
+  }
+  return { tipo: "secretaria", secretaria_id: secId, local_id: null, nome: sec?.nome ?? null, secretaria_nome: sec?.nome ?? null, local_nome: null };
+}
+
+/** Entradas do organograma cujo caminho de siglas começa com `segs`. */
+function entradasCaminhoOrganograma(segs) {
+  return ORGANOGRAMA_PMB.filter((e) => e.siglas.length >= segs.length && segs.every((s, i) => e.siglas[i] === s));
+}
+
+/** Resolve um caminho de siglas ("SMS - DVS - VGS") pelo organograma.
+ * O local só resolve a partir de entradas com exatamente o caminho dado:
+ * "SMS - DVS" é a diretoria, não a Vigilância Sanitária (filha dela). Sem
+ * entrada exata, usa os prefixos (melhor esforço). */
+function resolverCaminhoOrganograma(segs, secretarias, locais, destino) {
+  const entradas = entradasCaminhoOrganograma(segs);
+  if (!entradas.length) return null;
+  const exatas = entradas.filter((e) => e.siglas.length === segs.length);
+  return resolverEntradasOrganograma(exatas.length ? exatas : entradas, secretarias, locais, destino);
+}
+
+const GENERICAS_NOME = new Set(["secretaria", "municipal", "de", "do", "da", "dos", "das", "e", "setor", "departamento", "divisao", "coordenadoria", "coordenacao", "diretoria", "direcao", "gabinete", "unidade", "central", "nucleo", "secao", "servicos", "servico", "fundacao"]);
+/** Resolve um destino pelo nome do setor no organograma ("Diretoria de
+ * Vigilância em Saúde" -> SMS; "Tecnologia da Informação" é ambíguo). */
+function resolverNomeOrganograma(destino, secretarias, locais) {
+  const matches = entradasNomeOrganograma(destino);
+  if (!matches.length) return null;
+  return resolverEntradasOrganograma(matches, secretarias, locais, destino);
+}
+
+/** Entradas do organograma cujo nome (ou nomeAlt) casa com `destino`. */
+function entradasNomeOrganograma(destino) {
+  const dw = palavras(destino);
+  const temDistintiva = (ws) => ws.length >= 2 && ws.some((w) => !GENERICAS_NOME.has(w));
+  const casaNome = (nome) => {
+    const nw = palavras(nome);
+    if (!temDistintiva(nw)) return false;
+    if (sequenciaContigua(nw, dw)) return true;
+    return temDistintiva(dw) && sequenciaContigua(dw, nw);
+  };
+  return ORGANOGRAMA_PMB.filter((e) => casaNome(e.nome) || (e.nomeAlt && casaNome(e.nomeAlt)));
+}
+
+/** true se o destino casa com alguma entrada do organograma (por caminho de
+ * siglas ou por nome), mesmo que a secretaria não esteja no cadastro do
+ * OuviDesk — ou seja, o destino parece mesmo um setor e não deve ser
+ * ignorado em silêncio (ex.: SAMAE, que não está cadastrada). */
+export function destinoNoOrganograma(destino) {
+  const texto = String(destino || "");
+  if (extrairCaminhosSiglas(texto).some((c) => entradasCaminhoOrganograma(c).length)) return true;
+  return entradasNomeOrganograma(texto).length > 0;
+}
+
+/**
+ * Casa um destino com o organograma da PMB (caminho de siglas, depois nome).
+ * @returns mesmo formato de casarSetorDestino, ou null quando não casa.
+ */
+export function casarDestinoOrganograma(destino, secretarias, locais) {
+  const texto = String(destino || "");
+  for (const caminho of extrairCaminhosSiglas(texto)) {
+    const r = resolverCaminhoOrganograma(caminho, secretarias, locais, texto);
+    if (r) return r;
+  }
+  return resolverNomeOrganograma(texto, secretarias, locais);
+}
+
+/** Resolve o destino da linha "Destino:" do conteúdo de um despacho pelo
+ * organograma. Null quando não há linha "Destino:" ou ela não casa. */
+export function destinoOrganogramaTrecho(trecho, secretarias, locais) {
+  const linha = String(trecho || "").match(/Destino\s*:\s*([^\n]{3,150})/i)?.[1];
+  if (!linha) return null;
+  const r = casarDestinoOrganograma(linha, secretarias, locais);
+  if (!r || r.tipo === "ambiguo") return null;
+  return r;
+}
+
 /**
  * Casa o destino de um encaminhamento com o cadastro.
  * @returns {{tipo:"secretaria",secretaria_id,local_id:null,nome,secretaria_nome,local_nome:null}}
@@ -449,10 +608,14 @@ export function casarSetorDestino(destino, secretarias, locais) {
     if (casaAlias(al, dw)) achados.push({ kind: "local", id: loc.id, secretaria_id: loc.secretaria_id, nome: loc.nome });
   }
   if (!achados.length) {
+    // Organograma: caminho de siglas ou nome do setor no 1Doc que o
+    // cadastro não tem ("Diretoria de Vigilância em Saúde" -> SMS).
+    const org = casarDestinoOrganograma(destino, secretarias, locais);
+    if (org) return org;
     // Sem match: só vira dúvida quando o destino parece mesmo um setor
     // ("encaminhado para análise" não é encaminhamento). O teste usa o
     // destino cru (antes de cortar artigos), para "setor de Obras" contar.
-    const temCue = CUES_SETOR.some((c) => palavras(destino).join(" ").includes(c));
+    const temCue = CUES_SETOR.some((c) => palavras(destino).join(" ").includes(c)) || destinoNoOrganograma(destino);
     if (!temCue) return { tipo: "sem_setor", destino };
     return { tipo: "sem_match", destino };
   }
@@ -466,6 +629,11 @@ export function casarSetorDestino(destino, secretarias, locais) {
   if (local) {
     return { tipo: "local", secretaria_id: secretariaId, local_id: local.id, nome: local.nome, secretaria_nome: secretaria?.nome ?? null, local_nome: local.nome };
   }
+  // Só a secretaria casou direto: o organograma pode resolver o local pelo
+  // sub-setor do caminho ("SMS - DVS - VGS" -> Vigilância Sanitária).
+  // Só vale quando o local é da mesma secretaria do match direto.
+  const org = casarDestinoOrganograma(destino, secretarias, locais);
+  if (org?.tipo === "local" && org.secretaria_id === secretariaId) return org;
   return { tipo: "secretaria", secretaria_id: secretariaId, local_id: null, nome: secretaria?.nome ?? achados[0].nome, secretaria_nome: secretaria?.nome ?? null, local_nome: null };
 }
 
@@ -551,6 +719,28 @@ export function atualizacaoSetorAtual(protocolo, analise, secretarias, locais, a
           }
           destinoTag = nomeCurtoSetor(casa, secretarias);
           destinoSecId = sec.id;
+          origemDoConteudo = true;
+          duvida = null;
+        }
+      }
+      if (!destinoTag) {
+        // Destino pela linha "Destino:" com caminho completo do organograma
+        // ("SOSU - OUV - CU"): a linha é o destino, não o remetente — vale
+        // antes do fallback pela tag do autor.
+        const orgDestino = destinoOrganogramaTrecho(conteudo.trecho, secretarias, locais);
+        if (orgDestino) {
+          const secAtual = protocolo.secretaria_atual_id ?? protocolo.secretaria_id ?? null;
+          const locAtual = protocolo.local_atual_id ?? protocolo.local_id ?? null;
+          const novoLoc = orgDestino.tipo === "local" ? orgDestino.local_id : null;
+          if (orgDestino.secretaria_id !== secAtual || novoLoc !== locAtual) {
+            patch.secretaria_atual_id = orgDestino.secretaria_id;
+            patch.local_atual_id = novoLoc;
+            patch.setor_atual_despacho = conteudo.trecho.slice(0, 1000);
+            patch.setor_atual_em = conteudo.em ?? agora.toISOString();
+            nome = orgDestino.nome;
+          }
+          destinoTag = nomeCurtoSetor(orgDestino, secretarias);
+          destinoSecId = orgDestino.secretaria_id;
           origemDoConteudo = true;
           duvida = null;
         }

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor, nomeCurtoSetor, destinoTruncado } from "../../local-docker/agente-1doc/parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor, nomeCurtoSetor, destinoTruncado, extrairCaminhosSiglas, casarDestinoOrganograma, destinoOrganogramaTrecho, destinoNoOrganograma } from "../../local-docker/agente-1doc/parse.mjs";
 
 const EXEMPLO = `17/09/2026 14:16:49
 
@@ -430,5 +430,100 @@ Copiar SMS - OUV - VGS para ciência.`;
     const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
     expect(r.patch.secretaria_atual_id).toBeUndefined();
     expect(r.duvida).toContain("sem setor certo");
+  });
+});
+
+// Organograma da PMB (organograma-pmb.mjs, gerado de ~/workspace/organograma-pmb.md)
+// como base de reconhecimento do setor de destino nos despachos.
+describe("organograma da PMB no reconhecimento do destino", () => {
+  const SECRETARIAS = [
+    { id: "sec-sosu", nome: "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS", sigla: "SOSU" },
+    { id: "sec-sms", nome: "SMS - SECRETARIA MUNICIPAL DE SAÚDE", sigla: "SMS" },
+    { id: "sec-seplan", nome: "SEPLAN - SECRETARIA DE PLANEJAMENTO URBANO", sigla: "SEPLAN" },
+    { id: "sec-sage", nome: "SAGE - SECRETARIA DE ADMINISTRAÇÃO E GESTÃO ESTRATÉGICA", sigla: "SAGE" },
+    { id: "sec-sedu", nome: "SEDU - SECRETARIA DE EDUCAÇÃO", sigla: "SEDU" },
+  ];
+  const LOCAIS = [
+    { id: "loc-vig", nome: "Vigilância Sanitária", secretaria_id: "sec-sms" },
+    { id: "loc-ubs-centro", nome: "UBS Centro", secretaria_id: "sec-sms" },
+  ];
+  const SETA = { secretaria_id: "sec-seta", local_id: null, secretaria_atual_id: null, local_atual_id: null, resolucao: null };
+
+  it("extrai caminhos de siglas do texto, sem engolir o nome nem letra solta", () => {
+    expect(extrairCaminhosSiglas("Destino: SOSU - OUV - CU - SubOuvidoria - Conservação Urbana")).toEqual([["SOSU", "OUV", "CU"]]);
+    expect(extrairCaminhosSiglas("SMS - DVS - VGS - Vigilância Sanitária")).toEqual([["SMS", "DVS", "VGS"]]);
+    expect(extrairCaminhosSiglas("SEPLAN - DAF - DCU - QAC - CP - Comunicação Prévia")).toEqual([["SEPLAN", "DAF", "DCU", "QAC", "CP"]]);
+    expect(extrairCaminhosSiglas("SAGE - DGGE/DGA - Diretoria-Geral de Gestão")).toEqual([["SAGE", "DGGE/DGA"]]);
+    expect(extrairCaminhosSiglas("Destino: SOSU - Secretari...")).toEqual([]);
+    expect(extrairCaminhosSiglas("sem caminho aqui")).toEqual([]);
+  });
+  it("caminho completo resolve o local (SMS - DVS - VGS -> Vigilância Sanitária)", () => {
+    expect(casarDestinoOrganograma("SMS - DVS - VGS - Vigilância Sanitária", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "local", secretaria_id: "sec-sms", local_id: "loc-vig" });
+  });
+  it("caminho de diretoria resolve só a secretaria, nunca o local filho", () => {
+    expect(casarDestinoOrganograma("SMS - DVS - Diretoria de Vigilância em Saúde", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-sms", local_id: null });
+    expect(casarDestinoOrganograma("SMS - DVS", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-sms", local_id: null });
+  });
+  it("nome de diretoria resolve a secretaria; sigla de sub-setor resolve só a secretaria", () => {
+    expect(casarDestinoOrganograma("a Diretoria de Vigilância em Saúde", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-sms" });
+    expect(casarDestinoOrganograma("SEPLAN - DAF - DCU - Diretoria de Controle Urbanístico", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-seplan" });
+    expect(casarDestinoOrganograma("SOSU - ENG - Engenharia", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-sosu" });
+  });
+  it("nome ambíguo entre secretarias vira ambíguo (Tecnologia da Informação: SAGE, SEDU, SMS)", () => {
+    const casa = casarDestinoOrganograma("Tecnologia da Informação", SECRETARIAS, LOCAIS);
+    expect(casa.tipo).toBe("ambiguo");
+    expect(casarSetorDestino("Tecnologia da Informação", SECRETARIAS, LOCAIS).tipo).toBe("ambiguo");
+  });
+  it("topo fora do cadastro não resolve, mas não é ignorado em silêncio (SAMAE)", () => {
+    expect(casarDestinoOrganograma("SAMAE - DGO - Diretoria Geral de Operações de Agua", SECRETARIAS, LOCAIS)).toBeNull();
+    expect(destinoNoOrganograma("SAMAE - DGO - Diretoria Geral de Operações de Agua")).toBe(true);
+    expect(casarSetorDestino("SAMAE - DGO - Diretoria Geral de Operações de Agua", SECRETARIAS, LOCAIS).tipo).toBe("sem_match");
+  });
+  it("nome de uma só palavra não casa no organograma", () => {
+    expect(casarDestinoOrganograma("Saúde", SECRETARIAS, LOCAIS)).toBeNull();
+    expect(destinoNoOrganograma("Saúde")).toBe(false);
+    expect(casarSetorDestino("Saúde", SECRETARIAS, LOCAIS).tipo).toBe("sem_setor");
+  });
+  it("linha 'Destino:' com caminho completo resolve no fallback (antes da tag do autor)", () => {
+    expect(destinoOrganogramaTrecho("Claudio O. — SETA - OUV\nDestino: SOSU - OUV - CU\nBom dia", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "secretaria", secretaria_id: "sec-sosu" });
+    expect(destinoOrganogramaTrecho("Destino: SMS - DVS - VGS - Vigilância Sanitária", SECRETARIAS, LOCAIS)).toMatchObject({ tipo: "local", local_id: "loc-vig" });
+    expect(destinoOrganogramaTrecho("sem linha de destino", SECRETARIAS, LOCAIS)).toBeNull();
+  });
+  it("SETA -> SMS - DVS - VGS grava secretaria e local com Resolução de→para", () => {
+    const texto = `Ouvidoria 4.200/2026
+Assunto: Condição sanitária irregular
+Finalidade: Reclamação
+10/12/2026 09:00:00
+
+**************************** SETA - OUV encaminhou para SMS - DVS - VGS - Vigilância Sanitária.`;
+    const r = atualizacaoSetorAtual(SETA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sms", local_atual_id: "loc-vig" });
+    expect(r.patch.resolucao).toBe("SETA - OUV → SMS - Vigilância Sanitária");
+  });
+  it("despacho com 'Destino: SOSU - OUV - CU' e sem verbo resolve SOSU pelo organograma", () => {
+    const texto = `Ouvidoria 3.500/2026
+Assunto: Esgoto
+Finalidade: Reclamação
+Despacho 1 - 3.500/2026
+Encaminhado 20/10/2026 08:23
+Claudio O. — SETA - OUV — Ouvidor Geral
+Destino: SOSU - OUV - CU
+Bom dia, o encaminhamento à Secretaria de Obras e Serviços Urbanos encontra respaldo na lei.`;
+    const r = atualizacaoSetorAtual(SETA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sosu", local_atual_id: null });
+    expect(r.patch.resolucao).toBe("SETA - OUV → SOSU - OBRAS");
+  });
+  it("destino ambíguo pelo organograma não altera o setor e devolve a dúvida", () => {
+    const texto = `Ouvidoria 4.201/2026
+Assunto: Tecnologia
+Finalidade: Solicitação
+10/12/2026 09:00:00
+
+**************************** SETA - OUV encaminhou para Tecnologia da Informação.`;
+    const r = atualizacaoSetorAtual(SETA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+    expect(r.duvida).toContain("ambíguo");
   });
 });
