@@ -1,9 +1,13 @@
 -- Dados de teste existem somente neste PostgreSQL temporário.
 BEGIN;
 SET session_replication_role = replica;
-INSERT INTO public.secretarias(id,nome) VALUES
- ('10000000-0000-0000-0000-000000000001','Obras Paginação'),
- ('10000000-0000-0000-0000-000000000002','Área Oculta');
+INSERT INTO public.secretarias(id,nome,sigla) VALUES
+ ('10000000-0000-0000-0000-000000000001','Obras Paginação',NULL),
+ ('10000000-0000-0000-0000-000000000002','Área Oculta',NULL),
+ ('30000000-0000-0000-0000-000000000003','SMS - SECRETARIA DE SAÚDE','SMS');
+INSERT INTO public.locais(id,nome,secretaria_id) VALUES
+ ('feaa6f58-4d3e-484f-896e-56790b4807dc','VIGILÂNCIA SANITÁRIA','30000000-0000-0000-0000-000000000003'),
+ ('30000000-0000-0000-0000-000000000004','UBS TESTE','30000000-0000-0000-0000-000000000003');
 INSERT INTO public.protocolos(numero,tipo,assunto,descricao,resolucao,endereco,data_abertura,secretaria_id,triagem_pendente)
 SELECT (20000+n)::text||'/2026','ouvidoria','Paginação '||n,'Descrição completa','Resolução preservada',
  'Rua São João','2026-10-01','10000000-0000-0000-0000-000000000001',false FROM generate_series(1,65) n;
@@ -12,8 +16,12 @@ INSERT INTO public.protocolos(numero,tipo,assunto,data_abertura,secretaria_id,tr
  ('22000/2026','ouvidoria','Oculto Paginação','2026-10-01','10000000-0000-0000-0000-000000000002',false,'aberto',NULL),
  ('23000/2026','ouvidoria','Triagem Paginação','2026-10-01','10000000-0000-0000-0000-000000000001',true,'aberto',NULL),
  ('24000/2025','ouvidoria','Antigo Paginação','2025-10-01','10000000-0000-0000-0000-000000000001',false,'concluido','antigo:teste');
+INSERT INTO public.protocolos(numero,tipo,assunto,data_abertura,secretaria_id,local_id,triagem_pendente,status,origem) VALUES
+ ('19900/2026','ouvidoria','Vigilância Paginação','2026-10-01','30000000-0000-0000-0000-000000000003','feaa6f58-4d3e-484f-896e-56790b4807dc',false,'aberto',NULL),
+ ('19901/2026','ouvidoria','UBS Paginação','2026-10-01','30000000-0000-0000-0000-000000000003','30000000-0000-0000-0000-000000000004',false,'aberto',NULL),
+ ('19902/2026','ouvidoria','Saúde sem local Paginação','2026-10-01','30000000-0000-0000-0000-000000000003',NULL,false,'aberto',NULL);
 SET session_replication_role = origin;
-INSERT INTO public.user_secretarias(email,secretaria_id) VALUES ('leitor@teste.invalid','10000000-0000-0000-0000-000000000001');
+INSERT INTO public.user_secretarias(email,secretaria_id) VALUES ('leitor@teste.invalid','10000000-0000-0000-0000-000000000001'),('leitor@teste.invalid','30000000-0000-0000-0000-000000000003');
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','00000000-0000-0000-0000-0000000000b2',true);
 SELECT set_config('request.jwt.claim.email','leitor@teste.invalid',true);
@@ -23,8 +31,11 @@ BEGIN
  a := public.listar_protocolos_pagina('{"mes":"all"}');
  b := public.listar_protocolos_pagina('{"mes":"all","pagina":2}');
  ASSERT jsonb_array_length(a->'items')=50, 'primeira página não tem 50';
- ASSERT jsonb_array_length(b->'items')=15, 'segunda página não tem 15';
- ASSERT (a->>'total')::int=65, 'total não respeita filtros ou áreas';
+ ASSERT jsonb_array_length(b->'items')=16, 'segunda página não tem 16';
+ ASSERT (a->>'total')::int=66, 'total não respeita filtros ou áreas';
+ ASSERT EXISTS (SELECT 1 FROM jsonb_array_elements(b->'items') x WHERE x->>'numero'='19900/2026'), 'vigilância sanitária fora da listagem';
+ ASSERT NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a->'items') x WHERE x->>'numero' IN ('19901/2026','19902/2026'))
+   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(b->'items') x WHERE x->>'numero' IN ('19901/2026','19902/2026')), 'saúde fora da vigilância vazou para a listagem';
  ASSERT a->'items'->0->>'numero'='20065/2026', 'ordem numérica global incorreta';
  ASSERT b->'items'->0->>'numero'='20015/2026', 'ordem incorreta entre páginas';
  ASSERT NOT EXISTS (SELECT 1 FROM jsonb_array_elements(a->'items') x JOIN jsonb_array_elements(b->'items') y ON x->>'id'=y->>'id'), 'páginas repetem registros';
@@ -40,7 +51,7 @@ BEGIN
  c := public.listar_protocolos_pagina('{"mes":"all","pagina":999}');
  ASSERT (c->>'pagina')::int=2, 'página removida não recuperada';
  c := public.listar_protocolos_pagina('{"mes":"all","dataIni":"2026-10-01","dataFim":"2026-10-01"}');
- ASSERT (c->>'total')::int=65, 'datas inclusivas falharam';
+ ASSERT (c->>'total')::int=66, 'datas inclusivas falharam';
  ASSERT NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid='public.listar_protocolos_pagina(jsonb)'::regprocedure AND prosecdef), 'consulta ignora RLS';
  ASSERT NOT has_function_privilege('anon','public.listar_protocolos_pagina(jsonb)','EXECUTE'), 'consulta disponível sem login';
 END $$;

@@ -26,4 +26,10 @@ describe("listagem paginada de protocolos", () => {
   it("mantém busca só com números (ex.: 2450)", () => {
     expect(validarFiltrosProtocolos({ busca: 2450 }).busca).toBe("2450");
   });
+  it("não aceita no filtro da tela categorias fora da lista (Outros e informação)", () => {
+    for (const categoria of ["outros", "pedido_informacao", "esic"]) {
+      expect(validarFiltrosProtocolos({ categoria }).categoria).toBe("todos");
+    }
+    expect(validarFiltrosProtocolos({ categoria: "reclamacao" }).categoria).toBe("reclamacao");
+  });
 });

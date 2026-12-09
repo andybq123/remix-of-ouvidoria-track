@@ -37,6 +37,15 @@ export const categoriaLabel = (c: CategoriaProtocolo) =>
  * de novo. */
 export const CATEGORIAS_SELECIONAVEIS = CATEGORIAS.filter(c => c.value !== "outros");
 
+/** Categorias do filtro da tela de Protocolos (decisão do usuário 2026-12-09):
+ * sem "Outros" e sem as duas categorias de informação (pedido_informacao e
+ * esic). O seletor de classificação (novo protocolo e edição) usa
+ * CATEGORIAS_SELECIONAVEIS; os registros antigos com essas categorias continuam
+ * existindo e aparecem em "Todas as categorias". */
+export const CATEGORIAS_FILTRO_PROTOCOLOS = CATEGORIAS.filter(
+  (c) => c.value !== "outros" && c.value !== "pedido_informacao" && c.value !== "esic",
+);
+
 export const categoriaSigla = (c: CategoriaProtocolo) =>
   CATEGORIAS.find(x => x.value === c)?.sigla ?? "—";
 
