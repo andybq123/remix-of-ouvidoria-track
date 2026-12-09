@@ -136,10 +136,14 @@ async function processar(job) {
           // dúvida vai no resultado para o usuário decidir (WhatsApp).
           const setor = atualizacaoSetorAtual(p, a, secretarias, locais);
           Object.assign(upd, somenteCamposAgente(setor.patch));
-          // nao-sobrescrever-endereco-2026-12-04: a conferência verifica status,
-          // não re-extrai endereço. Endereço e coordenadas existentes nunca são
-          // sobrescritos; só preenche o que falta (endereco ausente, ou
-          // coordenadas ausentes a partir do endereço já gravado).
+          // endereco-conferencia-1doc-2026-12-09: a conferência confere o
+          // endereço contra o bloco fresco do 1Doc. Com endereço +
+          // coordenadas, nada é sobrescrito (regra de 04/12). Sem
+          // coordenadas (ou sem endereço), o texto é corrigido pela
+          // extração fresca normalizada e geocodificado. O upd.endereco
+          // de atualizacaoProtocolo só entra através de
+          // enderecoConferencia — o delete abaixo impede que ele passe
+          // direto, sem a decisão.
           const endConf = enderecoConferencia(p, upd);
           delete upd.endereco; delete upd.latitude; delete upd.longitude;
           Object.assign(upd, endConf.patch);
