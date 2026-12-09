@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor, nomeCurtoSetor, destinoTruncado, extrairCaminhosSiglas, casarDestinoOrganograma, destinoOrganogramaTrecho, destinoNoOrganograma, destinoCabecalhoDespacho, encaminhamentoCabecalho, motivoDestinoCabecalhoIgnorado } from "../../local-docker/agente-1doc/parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, extrairEndereco, enderecosEquivalentes, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor, nomeCurtoSetor, destinoTruncado, extrairCaminhosSiglas, casarDestinoOrganograma, destinoOrganogramaTrecho, destinoNoOrganograma, destinoCabecalhoDespacho, encaminhamentoCabecalho, motivoDestinoCabecalhoIgnorado } from "../../local-docker/agente-1doc/parse.mjs";
 
 const EXEMPLO = `17/09/2026 14:16:49
 
@@ -122,12 +122,15 @@ describe("agente 1Doc protege a ouvidoria", () => {
   });
 });
 
-describe("conferência não sobrescreve endereço+coordenadas", () => {
+describe("conferência não sobrescreve endereço com coordenadas boas", () => {
   const completo = { endereco: "R. Gen. Osório, 348 - Guarani, Brusque - SC", latitude: -27.1, longitude: -48.9 };
   const cru = { endereco: "R. Gen. Osório, 348 - Guarani, Brusque - SC, Brasil. nº 348. . Cidade: Brusque, Santa Catarina" };
   it("protocolo com endereco+coords não tem nada de endereço no patch (regressão 03/12)", () => {
     expect(enderecoConferencia(completo, cru)).toEqual({ patch: {}, geocodificar: null });
     expect(enderecoConferencia(completo, { endereco: completo.endereco })).toEqual({ patch: {}, geocodificar: null });
+  });
+  it("protocolo com endereco+coords não tem o texto sobrescrito mesmo quando o fresco difere muito", () => {
+    expect(enderecoConferencia(completo, { endereco: "Av. Outra, 999 - Outro Bairro, Brusque - SC" })).toEqual({ patch: {}, geocodificar: null });
   });
   it("sem endereço preenche com o extraído e zera as coordenadas", () => {
     expect(enderecoConferencia({ endereco: null, latitude: null, longitude: null }, cru)).toEqual({
@@ -135,14 +138,61 @@ describe("conferência não sobrescreve endereço+coordenadas", () => {
     });
     expect(enderecoConferencia({ endereco: "", latitude: null, longitude: null }, cru).patch.endereco).toBe(cru.endereco);
   });
-  it("com endereço mas sem coordenadas mantém o texto e só geocodifica o existente", () => {
+  it("com endereço mas sem coordenadas corrige o texto com o fresco e geocodifica o fresco (caso 3.054/2026)", () => {
     expect(enderecoConferencia({ endereco: "R. X, 10 - Centro, Brusque - SC", latitude: null, longitude: null }, cru)).toEqual({
+      patch: { endereco: cru.endereco, latitude: null, longitude: null }, geocodificar: cru.endereco,
+    });
+    expect(enderecoConferencia({ ...completo, longitude: null }, cru)).toEqual({
+      patch: { endereco: cru.endereco, latitude: null, longitude: null }, geocodificar: cru.endereco,
+    });
+  });
+  it("com endereço mas sem coordenadas e sem fresco, geocodifica o existente", () => {
+    expect(enderecoConferencia({ endereco: "R. X, 10 - Centro, Brusque - SC", latitude: null, longitude: null }, {})).toEqual({
       patch: {}, geocodificar: "R. X, 10 - Centro, Brusque - SC",
     });
-    expect(enderecoConferencia({ ...completo, longitude: null }, cru).geocodificar).toBe(completo.endereco);
   });
   it("sem endereço e sem extraído não mexe em nada", () => {
     expect(enderecoConferencia({ endereco: null, latitude: null, longitude: null }, {})).toEqual({ patch: {}, geocodificar: null });
+  });
+});
+
+describe("conferência confere o endereço contra o 1Doc (caso 3.054/2026)", () => {
+  const BLOCO_3054 = "Endereço: Av. Arno Carlos Gracher - Centro 1, Brusque - SC, 88350-310, Brasil. 1751 . CEP: 88350-310 / Cidade: Brusque, Santa Catarina";
+  const GRAVADO_3054 = "Av. Arno Carlos Gracher - Centro 1, Brusque - SC, 88350-310, Brasil. 1751";
+  const NORMALIZADO_3054 = "Av. Arno Carlos Gracher, 1751 - Centro 1, Brusque - SC, 88350-310";
+  it("extrai o endereço do bloco com o número depois de 'Brasil.' no lugar certo", () => {
+    expect(extrairEndereco(BLOCO_3054)).toBe(NORMALIZADO_3054);
+  });
+  it("não duplica o número quando o logradouro já traz ele", () => {
+    expect(extrairEndereco("Endereço: R. Gen. Osório, 348 - Guarani, Brusque - SC, Brasil. nº 348. . CEP: 88351-470 / Cidade: Brusque, Santa Catarina")).toBe("R. Gen. Osório, 348 - Guarani, Brusque - SC");
+  });
+  it("move o número mesmo sem bairro no bloco", () => {
+    expect(extrairEndereco("Endereço: Rua das Flores, Brusque - SC, 88350-000, Brasil. 42 . CEP: 88350-000 / Cidade: Brusque, Santa Catarina")).toBe("Rua das Flores, 42, Brusque - SC, 88350-000");
+  });
+  it("mantém ', Brasil' quando não há número depois dele", () => {
+    expect(extrairEndereco("Endereço: R. João XXIII, Brusque - SC, 88357, Brasil. . CEP: 88357 / Cidade: Brusque, Santa Catarina")).toBe("R. João XXIII, Brusque - SC, 88357, Brasil");
+  });
+  it("'mais ou menos bate': texto embaralhado e normalizado são o mesmo endereço", () => {
+    expect(enderecosEquivalentes(GRAVADO_3054, NORMALIZADO_3054)).toBe(true);
+    expect(enderecosEquivalentes(NORMALIZADO_3054, "Av. Arno Carlos Gracher, 1751 - Centro 1, Brusque - SC")).toBe(true);
+    expect(enderecosEquivalentes(NORMALIZADO_3054, "Av. Arno Carlos Gracher, 1752 - Centro 1, Brusque - SC, 88350-310")).toBe(false);
+    expect(enderecosEquivalentes(NORMALIZADO_3054, "R. Outra, 10 - Centro, Brusque - SC")).toBe(false);
+    expect(enderecosEquivalentes("", NORMALIZADO_3054)).toBe(false);
+    expect(enderecosEquivalentes("Brusque", "Brusque - SC")).toBe(false);
+  });
+  it("fluxo completo da 3.054: texto gravado embaralhado + sem coords vira texto corrigido + geocodificação do fresco", () => {
+    const protocolo = { endereco: GRAVADO_3054, latitude: null, longitude: null, status: "em_andamento" };
+    const analise = analisarTexto1doc(BLOCO_3054);
+    expect(analise.endereco).toBe(NORMALIZADO_3054);
+    const upd = atualizacaoProtocolo(protocolo, analise);
+    expect(upd.endereco).toBe(NORMALIZADO_3054);
+    expect(enderecoConferencia(protocolo, upd)).toEqual({
+      patch: { endereco: NORMALIZADO_3054, latitude: null, longitude: null }, geocodificar: NORMALIZADO_3054,
+    });
+  });
+  it("texto já normalizado e sem coords, com fresco igual, só geocodifica o existente", () => {
+    const protocolo = { endereco: NORMALIZADO_3054, latitude: null, longitude: null };
+    expect(enderecoConferencia(protocolo, { endereco: NORMALIZADO_3054 })).toEqual({ patch: {}, geocodificar: NORMALIZADO_3054 });
   });
 });
 

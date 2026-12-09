@@ -74,8 +74,57 @@ export function extrairEndereco(texto) {
   const m = String(texto || "").match(/Endere[çc]o\s*:\s*([^\n]+)/i);
   if (!m) return null;
   let e = m[1].split(/\.?\s*\.?\s*CEP\s*:/i)[0];
+  e = normalizarEnderecoBrasil(e);
   e = e.replace(/[\s.]+$/g, "").replace(/\s{2,}/g, " ").trim();
   return e.length >= 5 ? e.slice(0, 300) : null;
+}
+
+// O bloco estruturado do 1Doc renderiza o número do imóvel depois de
+// "Brasil." ("Av. Arno Carlos Gracher - Centro 1, Brusque - SC,
+// 88350-310, Brasil. 1751") — com o número no fim, o texto não geocodifica.
+// O número vai para o lugar certo, logo depois do logradouro: "Av. Arno
+// Carlos Gracher, 1751 - Centro 1, Brusque - SC, 88350-310". Sem número
+// depois de "Brasil.", nada muda (", Brasil" é mantido). Quando o
+// logradouro já traz o número (", 348"), só some a cauda redundante
+// ", Brasil. nº 348".
+function normalizarEnderecoBrasil(e) {
+  const m = String(e || "").match(/,?\s*Brasil\.?\s*(?:n[ºo°]\.?|n[uú]mero)?\s*(\d+[A-Za-z]?)\s*(?:\.\s*)*$/i);
+  if (!m) return e;
+  const numero = m[1];
+  const base = e.slice(0, m.index).replace(/[\s,]+$/g, "");
+  // Logradouro = tudo antes do " - " do bairro; sem bairro, o primeiro
+  // segmento (antes da cidade). O " - " de "Brusque - SC" é cidade-UF,
+  // não logradouro-bairro: o trecho depois dele é a UF (2 letras).
+  const sep = base.indexOf(" - ");
+  let rua;
+  if (sep < 0) {
+    rua = base.split(/,\s*/)[0];
+  } else {
+    const depois = base.slice(sep + 3).split(/,\s*/)[0];
+    rua = /^[A-ZÀ-Ú]{2}$/.test(depois) ? base.slice(0, sep).split(/,\s*/)[0] : base.slice(0, sep);
+  }
+  if (!rua || /,\s*\d/.test(rua)) return base;
+  return `${base.slice(0, rua.length)}, ${numero}${base.slice(rua.length)}`;
+}
+
+const tokensEndereco = (s) => norm(s).replace(/[^a-z0-9]+/g, " ").split(" ").filter((w) => w && w !== "brasil" && w !== "cep");
+/** "Mais ou menos bate": os dois endereços têm os mesmos rua+número+bairro
+ * (um lado pode ter mais detalhe — CEP, cidade — que o outro). Normaliza
+ * os dois lados (minúsculas, sem acento nem pontuação, sem "brasil") e
+ * exige que os tokens do menor lado estejam contidos no maior. */
+export function enderecosEquivalentes(a, b) {
+  const ta = tokensEndereco(a);
+  const tb = tokensEndereco(b);
+  if (ta.length < 2 || tb.length < 2) return false;
+  const [menor, maior] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  const resto = new Map();
+  for (const w of maior) resto.set(w, (resto.get(w) ?? 0) + 1);
+  for (const w of menor) {
+    const n = resto.get(w) ?? 0;
+    if (!n) return false;
+    resto.set(w, n - 1);
+  }
+  return true;
 }
 
 /** Decide o que gravar no protocolo a partir da análise. */
@@ -99,23 +148,40 @@ export function atualizacaoProtocolo(protocolo, analise) {
   return upd;
 }
 
-/** Decide endereco/latitude/longitude do patch da conferência (não sobrescrever).
- * A conferência verifica status, não re-extrai endereço: endereço e coordenadas
- * existentes nunca são sobrescritos; só preenche o que falta.
+/** Decide endereco/latitude/longitude do patch da conferência.
+ * Regra do usuário (2026-12-09): toda conferência confere o endereço
+ * contra o bloco fresco do 1Doc. Com endereço + coordenadas, nada é
+ * tocado — batendo mais ou menos ou não (regra de 04/12: nunca
+ * sobrescrever coordenadas boas, nem o texto). Sem coordenadas (ou sem
+ * endereço), o texto gravado é corrigido pela extração fresca
+ * normalizada e geocodificado (caso 3.054/2026: texto embaralhado com o
+ * número depois de "Brasil." e coordenadas nulas para sempre); sem
+ * bloco fresco, tenta de novo o texto gravado.
  * @returns {{ patch: object, geocodificar: string|null }} `patch` traz os campos
- * de endereço a incluir (endereco novo + coordenadas zeradas, quando for o caso);
- * `geocodificar` é o texto a geocodificar para completar as coordenadas (null
- * quando não há o que completar).
+ * de endereço a incluir (endereco novo/corrigido + coordenadas zeradas,
+ * quando for o caso); `geocodificar` é o texto a geocodificar para
+ * completar as coordenadas (null quando não há o que completar).
  */
-// nao-sobrescrever-endereco-2026-12-04
+// endereco-conferencia-1doc-2026-12-09 (regra de 04/12 preservada: nunca
+// sobrescrever endereço+coordenadas bons)
 export function enderecoConferencia(protocolo, atualizacao) {
   const temEndereco = Boolean(protocolo.endereco);
   const temCoordenadas = protocolo.latitude != null && protocolo.longitude != null;
+  const fresco = atualizacao?.endereco ?? null;
   if (temEndereco && temCoordenadas) return { patch: {}, geocodificar: null };
-  if (!temEndereco && atualizacao.endereco) {
-    return { patch: { endereco: atualizacao.endereco, latitude: null, longitude: null }, geocodificar: atualizacao.endereco };
+  if (!temEndereco && fresco) {
+    return { patch: { endereco: fresco, latitude: null, longitude: null }, geocodificar: fresco };
   }
-  if (temEndereco && !temCoordenadas) return { patch: {}, geocodificar: protocolo.endereco };
+  if (temEndereco && !temCoordenadas) {
+    if (fresco && fresco !== protocolo.endereco) {
+      // O bloco do 1Doc é a fonte da verdade do endereço: o texto gravado
+      // é corrigido para a extração fresca normalizada e geocodificado.
+      // Quando o fresco difere muito do gravado, a correção também vale —
+      // o gravado está errado ou desatualizado.
+      return { patch: { endereco: fresco, latitude: null, longitude: null }, geocodificar: fresco };
+    }
+    return { patch: {}, geocodificar: protocolo.endereco };
+  }
   return { patch: {}, geocodificar: null };
 }
 
