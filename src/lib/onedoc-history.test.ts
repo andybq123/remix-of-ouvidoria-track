@@ -29,4 +29,10 @@ describe("histórico 1Doc", () => {
     const duvida = resultadoConferencia(p, {}, a, "regra", new Date("2026-12-07T12:00:00Z"), { despacho_duvida: "Despacho ambíguo: destino \"X\" pode ser A ou B" });
     expect(duvida).toMatchObject({ setor_atualizado: false, despacho_duvida: "Despacho ambíguo: destino \"X\" pode ser A ou B" });
   });
+  it("registra observação quando o cabeçalho é 'Requer agente anônimo' (sem concluir)", () => {
+    const r = resultadoConferencia(p, {}, { ...a, situacao: "em_andamento", baixado_em: null, cabecalhoIgnorado: { em: "2026-12-09T13:00:00.000Z", motivo: "requerente-anonimo" } }, "regra");
+    expect(r).toMatchObject({ observacao: "Resolvida, encaminhada ao cidadão, aguardando encerramento.", concluido: false, situacao: "em_andamento" });
+    const semMotivo = resultadoConferencia(p, {}, { ...a, cabecalhoIgnorado: { em: "2026-12-09T13:00:00.000Z", motivo: "envolvidos-internos" } }, "regra");
+    expect(semMotivo.observacao).toBeNull();
+  });
 });

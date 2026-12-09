@@ -55,7 +55,18 @@ export function analisarTexto1doc(texto) {
   const situacao = arquivado_em || marcador ? "arquivada" : baixado_em ? "baixada" : "em_andamento";
   const eventos = eventos1doc(t);
   const conteudo = conteudoUltimoDespacho(t, eventos);
-  return { situacao, baixado_em, arquivado_em, setor, endereco: extrairEndereco(t), categoria: categoria1doc(t), encaminhamento: detectarEncaminhamentoEventos(eventos), ultimoDespacho: extrairUltimoDespachoEventos(eventos), despachoConteudo: conteudo ? { trecho: String(conteudo.texto || "").replace(/\s+/g, " ").trim().slice(0, 1000), em: conteudo.em ?? null } : null };
+  // Destino do cabeçalho (chip abaixo da seta) vale com prioridade sobre o
+  // texto do despacho (caso 3.807/2026); sem chip, vale o texto/"Destino:".
+  // Cabeçalho ignorado ("Requer agente anônimo", "Envolvidos internos
+  // acompanhando", 2026-12-09): o despacho não encaminha para setor
+  // nenhum — nem pelo texto dele (o evento dele sai do fallback); os
+  // despachos anteriores continuam valendo.
+  const cab = encaminhamentoCabecalho(t, eventos);
+  const cabecalhoIgnorado = cab?.ignorado ? { em: cab.em, motivo: cab.motivo } : null;
+  const encaminhamento = cabecalhoIgnorado
+    ? detectarEncaminhamentoEventos(eventos.filter((e) => e.em !== cabecalhoIgnorado.em))
+    : (cab ?? detectarEncaminhamentoEventos(eventos));
+  return { situacao, baixado_em, arquivado_em, setor, endereco: extrairEndereco(t), categoria: categoria1doc(t), encaminhamento, cabecalhoIgnorado, ultimoDespacho: extrairUltimoDespachoEventos(eventos), despachoConteudo: conteudo ? { trecho: String(conteudo.texto || "").replace(/\s+/g, " ").trim().slice(0, 1000), em: conteudo.em ?? null } : null };
 }
 
 /** "Endereço: R. João XXIII, Brusque - SC, 88357, Brasil. . CEP: ..." -> "R. João XXIII, Brusque - SC, 88357, Brasil" */
@@ -203,9 +214,21 @@ export function assuntoComNomeDeSecretaria(assunto, secretarias) {
 // da PMB (organograma-pmb.mjs) amplia o match: caminho de siglas
 // ("SMS - DVS - VGS") e nome do setor ("Diretoria de Vigilância em
 // Saúde"); o local só resolve quando o caminho identifica UMA entrada.
+// Cabeçalho do despacho (2026-12-09, caso 3.807/2026): o 1Doc mostra o
+// destino num chip abaixo da seta (autor em cima, destino embaixo) —
+// "SEPLAN - ADM - C... ✓ / Comissão Permanente de Fiscalização de Obras
+// e Posturas" — mesmo quando o texto não diz para onde vai. O chip é o
+// registro do próprio 1Doc e vale com prioridade sobre o texto
+// (encaminhamentoCabecalho); só vale para despacho "Encaminhado".
 
 const RE_CARIMBO_LOCAL = /(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/g;
-const RE_ENCAMINHAMENTO = /\b(encaminhad[oa]s?|encaminhou|encaminhar|remetid[oa]s?|remeteu|remeter|redirecionad[oa]s?|transferid[oa]s?|transferiu|transferir|enviad[oa]s?|enviou|enviar|direcionad[oa]s?)\b[^.\n]{0,160}?\b(?:para|ao|à|aos|às)\s+([^\n,;]{3,120})/i;
+const RE_ENCAMINHAMENTO = /\b(encaminhad[oa]s?|encaminhou|encaminhar|remetid[oa]s?|remeteu|remeter|redirecionad[oa]s?|transferid[oa]s?|transferiu|transferir|enviad[oa]s?|enviou|enviar|direcionad[oa]s?|repassad[oa]s?|repassou|repassar)\b[^.\n]{0,160}?(?:^|[\s(,;])(?:para|ao|à|aos|às)\s+([^\n,;]{3,120})/i;
+// Fronteira explícita antes da preposição (2026-12-09, caso 3.571/2026):
+// o \b do JS é ASCII e "à" não é word char, então \b antes de "à"/"às"
+// nunca casa — "repassados à Secretaria de Obras" caía no "para" seguinte
+// e o destino virava "a adoção das medidas cabíveis" (o protocolo ia
+// para o setor do autor, não para Obras). Sem o \b, "aos" casaria dentro
+// de "caos" — por isso a fronteira exige início, espaço ou pontuação.
 /** Palavras que indicam referência a um setor (para não tratar "encaminhado
  * para análise" como encaminhamento). */
 const CUES_SETOR = ["secretaria", "setor", "departamento", "coordenadoria", "coordenacao", "divisao", "vigilancia", "ubs", "farmacia", "fundacao", "autarquia", "prefeitura", "defesa civil"];
@@ -240,6 +263,126 @@ export function extrairUltimoDespachoEventos(eventos) {
   return ultimo;
 }
 
+// Linha que é só um chip de setor ("SEPLAN - ADM - CPFISC", "SEPLAN - ADM -
+// C... ✓"): sigla + segmentos em maiúsculas, com corte "..." quando o 1Doc
+// trunca o nome no innerText. Não casa linha de texto corrido nem "Destino:".
+const RE_LINHA_CHIP = /^([A-ZÀ-Ú]{2,10}(?:\s*-\s*[A-ZÀ-Ú0-9.]+){1,5})\s*[✓✔✅]?\s*$/;
+
+// Destinos do cabeçalho que NÃO são setor e nunca mudam o setor (regra do
+// usuário, 2026-12-09): "Requer agente anônimo" (também escrito "Requerente
+// anônimo") — o protocolo já foi resolvido e encaminhado ao cidadão, e
+// será encerrado depois (não é "deu baixa" por si só); "Envolvidos internos
+// acompanhando" — o protocolo só tramita dentro do 1Doc.
+const RE_DESTINO_CABECALHO_IGNORADO = /^(?:requer\s+agente\s+an[oô]nimo|requerente\s+an[oô]nimo|envolvidos\s+internos\s+acompanhando)\b/i;
+
+/** Linhas do evento + índice da linha do autor (primeira com tag de setor). */
+function linhasEventoComAutor(textoEvento) {
+  const linhas = String(textoEvento || "").replace(/\r/g, "").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (linhas.length < 2) return null;
+  for (let i = 0; i < linhas.length; i++) {
+    if (tagsSetorEvento(linhas[i]).length) return { linhas, autor: i };
+  }
+  return null;
+}
+
+// Linha de destino do cabeçalho: a linha após a seta ↓, ou a primeira linha
+// de chip (ou de valor ignorado) após o autor quando a seta não vem no
+// innerText (ícone SVG).
+function linhaDestinoCabecalho(linhas, autor) {
+  const fim = Math.min(linhas.length, autor + 7);
+  for (let i = autor + 1; i < fim; i++) {
+    const linha = linhas[i];
+    if (linha.startsWith("↓")) {
+      const resto = linha.slice(1).trim();
+      if (resto) return { linha: resto, indice: i };
+      if (i + 1 < linhas.length) return { linha: linhas[i + 1], indice: i + 1 };
+      return null;
+    }
+    if (RE_LINHA_CHIP.test(linha) || RE_DESTINO_CABECALHO_IGNORADO.test(linha)) return { linha, indice: i };
+  }
+  return null;
+}
+
+/**
+ * Destino do cabeçalho de um despacho: o chip de setor abaixo da seta ↓
+ * (autor em cima, destino embaixo). Devolve o chip + a linha do nome
+ * completo quando ela casa com o organograma ("SEPLAN - ADM - C...
+ * Comissão Permanente de Fiscalização de Obras e Posturas"); sem chip,
+ * null. A seta pode não vir no innerText (ícone SVG) — nesse caso o chip
+ * é a primeira linha de chip após a linha do autor. Destino ignorado
+ * ("Requer agente anônimo", "Envolvidos internos acompanhando") também
+ * devolve null — ver motivoDestinoCabecalhoIgnorado.
+ */
+export function destinoCabecalhoDespacho(textoEvento) {
+  const ev = linhasEventoComAutor(textoEvento);
+  if (!ev) return null;
+  const dest = linhaDestinoCabecalho(ev.linhas, ev.autor);
+  if (!dest) return null;
+  if (RE_DESTINO_CABECALHO_IGNORADO.test(dest.linha)) return null;
+  const m = dest.linha.replace(/[✓✔✅]/g, "").trim().match(RE_LINHA_CHIP);
+  if (!m) return null;
+  let destino = m[1];
+  const proxima = ev.linhas[dest.indice + 1];
+  if (proxima && entradasNomeOrganograma(proxima).length) destino += ` ${proxima}`;
+  return destino.slice(0, 200);
+}
+
+/**
+ * Motivo quando o destino do cabeçalho é um valor ignorado (não-setor):
+ * "requerente-anonimo" ou "envolvidos-internos"; null quando o destino é
+ * um setor ou não há destino no cabeçalho.
+ */
+export function motivoDestinoCabecalhoIgnorado(textoEvento) {
+  const ev = linhasEventoComAutor(textoEvento);
+  if (!ev) return null;
+  const dest = linhaDestinoCabecalho(ev.linhas, ev.autor);
+  if (!dest) return null;
+  const linha = dest.linha.replace(/[✓✔✅]/g, "").trim();
+  if (/^(?:requer\s+agente\s+an[oô]nimo|requerente\s+an[oô]nimo)\b/i.test(linha)) return "requerente-anonimo";
+  if (/^envolvidos\s+internos\s+acompanhando\b/i.test(linha)) return "envolvidos-internos";
+  return null;
+}
+
+const RE_CABECALHO_DESPACHO_G = /Despacho\s+\d+\s*-\s*[\d./]+\s*(Respondido|Encaminhado)\s+(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/gi;
+/** Último cabeçalho "Despacho N" da página, com o tipo e o carimbo. */
+function ultimoCabecalhoDespacho(texto) {
+  let m;
+  let ultimo = null;
+  RE_CABECALHO_DESPACHO_G.lastIndex = 0;
+  while ((m = RE_CABECALHO_DESPACHO_G.exec(String(texto || ""))) !== null) {
+    ultimo = { tipo: m[1].toLowerCase(), em: dataBrParaIso(m[2], m[3], m[4], m[5], m[6], m[7]) };
+  }
+  return ultimo;
+}
+
+/**
+ * Encaminhamento pelo CABEÇALHO do último despacho (caso 3.807/2026): o
+ * 1Doc mostra o destino num chip abaixo da seta (autor em cima, destino
+ * embaixo) — "SEPLAN - ADM - C... ✓ / Comissão Permanente de
+ * Fiscalização de Obras e Posturas" — mesmo quando o texto do despacho não
+ * diz para onde vai ("Encaminho para verificação do setor."). O cabeçalho
+ * é o registro do próprio 1Doc, então vale com prioridade sobre o texto.
+ * Só vale para despacho "Encaminhado"; "Respondido" não encaminha nada.
+ * Destino ignorado ("Requer agente anônimo", "Envolvidos internos
+ * acompanhando", 2026-12-09) devolve o marcador { ignorado: true, motivo }
+ * — não é encaminhamento para setor nenhum.
+ * @returns {{trecho, destino, em, origem:"cabecalho"}}
+ *   | {{trecho, destino:null, em, origem:"cabecalho-ignorado", ignorado:true, motivo}}
+ *   | null
+ */
+export function encaminhamentoCabecalho(texto, eventos) {
+  const cab = ultimoCabecalhoDespacho(texto);
+  if (!cab || cab.tipo !== "encaminhado" || !cab.em) return null;
+  const ev = (eventos || []).find((e) => e.em === cab.em);
+  if (!ev) return null;
+  const trecho = String(ev.texto || "").replace(/\s+/g, " ").trim().slice(0, 1000);
+  const motivo = motivoDestinoCabecalhoIgnorado(ev.texto);
+  if (motivo) return { trecho, destino: null, em: ev.em ?? null, origem: "cabecalho-ignorado", ignorado: true, motivo };
+  const destino = destinoCabecalhoDespacho(ev.texto);
+  if (!destino) return null;
+  return { trecho, destino, em: ev.em ?? null, origem: "cabecalho" };
+}
+
 /** Último encaminhamento da linha do tempo, ou null quando não há nenhum. */
 export function detectarEncaminhamentoEventos(eventos) {
   let ultimo = null;
@@ -248,7 +391,7 @@ export function detectarEncaminhamentoEventos(eventos) {
     if (!m) continue;
     const destino = m[2].replace(/\s+/g, " ").trim();
     if (destino.length < 3) continue;
-    ultimo = { trecho: String(ev.texto || "").replace(/\s+/g, " ").trim().slice(0, 1000), destino, em: ev.em ?? null };
+    ultimo = { trecho: String(ev.texto || "").replace(/\s+/g, " ").trim().slice(0, 1000), destino, em: ev.em ?? null, origem: "texto" };
   }
   return ultimo;
 }
@@ -607,6 +750,22 @@ export function casarSetorDestino(destino, secretarias, locais) {
     const al = { palavras: palavras(loc.nome), tipo: "nome" };
     if (casaAlias(al, dw)) achados.push({ kind: "local", id: loc.id, secretaria_id: loc.secretaria_id, nome: loc.nome });
   }
+  // Desempate pela sigla do destino (caso 3.807/2026): quando o destino
+  // começa com a sigla de uma secretaria ("SEPLAN - ADM - C... Comissão
+  // Permanente de Fiscalização de Obras e Posturas"), as palavras do nome
+  // completo ("...de Obras e Posturas") podem casar por alias com OUTRA
+  // secretaria ("...de Obras e Serviços Urbanos") — mas o primeiro
+  // segmento do caminho é a secretaria de destino. Quando a sigla casa
+  // com uma das candidatas, descarta as demais (o local da mesma
+  // secretaria, se houver, continua valendo).
+  const siglaDestino = String(destino || "").split(/\s*-\s*/)[0]?.trim();
+  if (siglaDestino) {
+    const secSigla = (secretarias || []).find((s) => norm(s.sigla || String(s.nome || "").split(/\s*-\s*/)[0]) === norm(siglaDestino));
+    if (secSigla) {
+      const daSigla = achados.filter((a) => a.secretaria_id === secSigla.id);
+      if (daSigla.length) achados.splice(0, achados.length, ...daSigla);
+    }
+  }
   if (!achados.length) {
     // Organograma: caminho de siglas ou nome do setor no 1Doc que o
     // cadastro não tem ("Diretoria de Vigilância em Saúde" -> SMS).
@@ -656,6 +815,11 @@ export function atualizacaoSetorAtual(protocolo, analise, secretarias, locais, a
   let destinoTag = null;
   let destinoSecId = null;
   let encAmbiguo = false;
+  // Origem da Resolução vem do conteúdo do despacho quando o destino veio
+  // dele (truncado, "Destino:" ou cabeçalho): o últimoDespacho pega o
+  // despacho anterior, porque o texto do evento do último não contém a
+  // palavra "despacho" nem verbo listado (caso 3.191/2026).
+  let origemDoConteudo = false;
   const enc = analise?.encaminhamento;
   if (enc) {
     const casa = casarSetorDestino(enc.destino, secretarias, locais);
@@ -663,7 +827,17 @@ export function atualizacaoSetorAtual(protocolo, analise, secretarias, locais, a
       const secAtual = protocolo.secretaria_atual_id ?? protocolo.secretaria_id ?? null;
       const locAtual = protocolo.local_atual_id ?? protocolo.local_id ?? null;
       const novaSec = casa.secretaria_id;
-      const novoLoc = casa.tipo === "local" ? casa.local_id : null;
+      let novoLoc = casa.tipo === "local" ? casa.local_id : null;
+      if (enc.origem === "cabecalho") {
+        origemDoConteudo = true;
+        // O cabeçalho identifica a secretaria, não o local: não apaga um
+        // local da mesma secretaria já registrado (3.807/2026, movida à
+        // mão para o SEPLAN antes de o agente aprender o cabeçalho).
+        if (novoLoc === null && locAtual) {
+          const loc = (locais || []).find((l) => l.id === locAtual);
+          if (loc && loc.secretaria_id === novaSec) novoLoc = locAtual;
+        }
+      }
       if (novaSec !== secAtual || novoLoc !== locAtual) {
         patch.secretaria_atual_id = novaSec;
         patch.local_atual_id = novoLoc;
@@ -695,8 +869,10 @@ export function atualizacaoSetorAtual(protocolo, analise, secretarias, locais, a
   // destino — mas só quando TODAS as tags do despacho são de UMA
   // secretaria. Com remetente e destinatário distintos, ou com destino
   // ambíguo entre dois setores, a dúvida continua valendo.
-  let origemDoConteudo = false;
-  if (!destinoTag && !encAmbiguo) {
+  // Cabeçalho ignorado (2026-12-09, "Requer agente anônimo" / "Envolvidos
+  // internos acompanhando"): o último despacho só tramita dentro do 1Doc
+  // ou devolve ao cidadão — nada nele move o setor, nem a tag do autor.
+  if (!destinoTag && !encAmbiguo && !analise?.cabecalhoIgnorado) {
     const conteudo = analise?.despachoConteudo;
     if (conteudo?.trecho) {
       const siglaTruncada = destinoTruncado(conteudo.trecho);

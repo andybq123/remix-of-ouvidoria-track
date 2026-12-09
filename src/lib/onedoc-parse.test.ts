@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor, nomeCurtoSetor, destinoTruncado, extrairCaminhosSiglas, casarDestinoOrganograma, destinoOrganogramaTrecho, destinoNoOrganograma } from "../../local-docker/agente-1doc/parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor, nomeCurtoSetor, destinoTruncado, extrairCaminhosSiglas, casarDestinoOrganograma, destinoOrganogramaTrecho, destinoNoOrganograma, destinoCabecalhoDespacho, encaminhamentoCabecalho, motivoDestinoCabecalhoIgnorado } from "../../local-docker/agente-1doc/parse.mjs";
 
 const EXEMPLO = `17/09/2026 14:16:49
 
@@ -150,12 +150,15 @@ describe("despacho de encaminhamento e setor atual", () => {
   const SECRETARIAS = [
     { id: "sec-sosu", nome: "SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS", sigla: "SOSU" },
     { id: "sec-sms", nome: "SMS - SECRETARIA MUNICIPAL DE SAÚDE", sigla: "SMS" },
+    { id: "sec-seplan", nome: "SEPLAN - SECRETARIA DE PLANEJAMENTO URBANO", sigla: "SEPLAN" },
+    { id: "sec-seta", nome: "SETA - SECRETARIA DE TRANSPARÊNCIA E ACCOUNTABILITY", sigla: "SETA" },
     { id: "sec-setram", nome: "SETRAM - SECRETARIA DE TRÂNSITO E MOBILIDADE", sigla: "SETRAM" },
     { id: "sec-sds", nome: "SDS - SECRETARIA DE DESENVOLVIMENTO SOCIAL", sigla: "SDS" },
   ];
   const LOCAIS = [
     { id: "loc-vig", nome: "Vigilância Sanitária", secretaria_id: "sec-sms" },
     { id: "loc-ubs-centro", nome: "UBS Centro", secretaria_id: "sec-sms" },
+    { id: "loc-seplan", nome: "SEPLAN - SECRETARIA DE PLANEJAMENTO URBANO", secretaria_id: "sec-seplan" },
   ];
   // Caso do usuário (07/12/2026): aberta na Vigilância, despacho constata
   // problema de tubulação e encaminha para Obras.
@@ -430,6 +433,244 @@ Copiar SMS - OUV - VGS para ciência.`;
     const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
     expect(r.patch.secretaria_atual_id).toBeUndefined();
     expect(r.duvida).toContain("sem setor certo");
+  });
+  // Caso 3.807/2026 (09/12/2026): o despacho 2 encaminha da Vigilância
+  // para a Comissão de Fiscalização de Obras e Posturas (SEPLAN), mas o
+  // texto só diz "Encaminho para verificação do setor." — o destino só
+  // existe no cabeçalho, no chip abaixo da seta. Sem ler o cabeçalho o
+  // agente não detectava encaminhamento nenhum (nem gerava dúvida).
+  const PAGINA_3807 = `Ouvidoria 3.807/2026
+Assunto: Condição sanitária irregular
+Finalidade: Reclamação
+Endereço: R. Dom Afonso - Santa Terezinha, Brusque - SC, 88352-420, Brasil
+Despacho 1 - 3.807/2026
+Encaminhado 03/11/2026 10:55
+Anderson R. — SETA - OUV — Agente Administrativo
+Destino: SMS - OUV - VGS ...
+Prezados,
+Reforçamos que o cumprimento dos prazos estabelecidos é essencial para garantir a transparência, a eficiência administrativa e o direito do cidadão à resposta tempestiva, conforme previsto na Lei nº 13.460/2017.
+Após a resposta, solicitamos que faça o arquivamento da manifestação contribuindo para a melhoria dos indicadores de resolutividade.
+atenciosamente,
+Ouvidoria Municipal
+Anderson Duarte Lemmermeier da Rosa
+Agente Administrativo
+Despacho 2 - 3.807/2026
+Encaminhado 06/11/2026 09:00
+Caroline M.
+SMS - OUV - VGS
+Diretora de Vigilância em Saúde
+↓
+SEPLAN - ADM - C... ✓
+Comissão Permanente de Fiscalização de Obras e Posturas
+Prezados,
+Encaminho para verificação do setor.
+att,
+_
+Caroline Maçaneiro
+Diretora da Vigilância em Saúde
+06/11/2026 09:17:35
+Cleber Arlindo Pereira — SEPLAN - ADM - CPFISC
+arquivou.`;
+  it("caso 3.807/2026: destino do cabeçalho (chip SEPLAN) vale mesmo sem destino no texto", () => {
+    const analise = analisarTexto1doc(PAGINA_3807);
+    expect(analise.encaminhamento?.origem).toBe("cabecalho");
+    expect(analise.encaminhamento?.destino).toContain("SEPLAN - ADM - C...");
+    expect(analise.encaminhamento?.destino).toContain("Comissão Permanente de Fiscalização de Obras e Posturas");
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.nome).toBe("SEPLAN - SECRETARIA DE PLANEJAMENTO URBANO");
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-seplan", local_atual_id: null, setor_atual_em: "2026-11-06T12:00:00.000Z" });
+    expect(r.patch.setor_atual_despacho).toContain("Encaminho para verificação do setor");
+    expect(r.patch.resolucao).toBe("SMS - OUV → SEPLAN - PLANEJAMENTO URBANO");
+  });
+  it("caso 3.807/2026: sem a seta no innerText, o chip truncado no cabeçalho também resolve", () => {
+    const analise = analisarTexto1doc(PAGINA_3807.replace("↓\n", ""));
+    expect(analise.encaminhamento?.origem).toBe("cabecalho");
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-seplan" });
+  });
+  it("caso 3.807/2026: cabeçalho vale com prioridade sobre o texto quando discordam", () => {
+    const texto = PAGINA_3807.replace("Encaminho para verificação do setor.", "Prezados, encaminhou para a Secretaria de Saúde para ciência.");
+    const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-seplan" });
+  });
+  it("caso 3.807/2026: protocolo já movido à mão para o SEPLAN não perde o local", () => {
+    const jaNoSeplan = { secretaria_id: "sec-sms", local_id: "loc-vig", secretaria_atual_id: "sec-seplan", local_atual_id: "loc-seplan", resolucao: "SMS - OUV → SEPLAN - PLANEJAMENTO URBANO" };
+    const r = atualizacaoSetorAtual(jaNoSeplan, analisarTexto1doc(PAGINA_3807), SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+    expect(r.patch.local_atual_id).toBeUndefined();
+    expect(r.patch.resolucao).toBeUndefined();
+  });
+  it("despacho Respondido com chip não usa o cabeçalho (resposta não encaminha)", () => {
+    const texto = `Ouvidoria 3.807/2026
+Assunto: Condição sanitária irregular
+Finalidade: Reclamação
+Despacho 2 - 3.807/2026
+Respondido 06/11/2026 09:00
+Caroline M.
+SMS - OUV - VGS
+Diretora de Vigilância em Saúde
+↓
+SEPLAN - ADM - C... ✓
+Comissão Permanente de Fiscalização de Obras e Posturas
+Prezados,
+Obrigado pelo retorno, arquivando.`;
+    const analise = analisarTexto1doc(texto);
+    expect(analise.encaminhamento).toBeNull();
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+  });
+  it("lê o destino do cabeçalho do despacho (chip abaixo da seta)", () => {
+    expect(destinoCabecalhoDespacho("Caroline M.\nSMS - OUV - VGS\nDiretora de Vigilância em Saúde\n↓\nSEPLAN - ADM - C... ✓\nComissão Permanente de Fiscalização de Obras e Posturas\nPrezados,\nEncaminho para verificação do setor.")).toBe("SEPLAN - ADM - C... Comissão Permanente de Fiscalização de Obras e Posturas");
+    expect(destinoCabecalhoDespacho("Caroline M. — SMS - OUV - VGS — Diretora de Vigilância em Saúde\nSEPLAN - ADM - C... ✓\nComissão Permanente de Fiscalização de Obras e Posturas\nPrezados,\nEncaminho para verificação do setor.")).toBe("SEPLAN - ADM - C... Comissão Permanente de Fiscalização de Obras e Posturas");
+    expect(destinoCabecalhoDespacho("Caroline M.\nSMS - OUV - VGS\nDiretora de Vigilância em Saúde\n↓\nSEPLAN - ADM - CPFISC ✓\nPrezados,\nSegue.")).toBe("SEPLAN - ADM - CPFISC");
+    expect(destinoCabecalhoDespacho("Caroline M. — SMS - OUV - VGS — Diretora de Vigilância em Saúde\nDestino: SOSU - Secretari...\nPrezados,\nSegue para seguimento.")).toBeNull();
+    expect(destinoCabecalhoDespacho("Caroline M. — SMS - OUV - VGS — Diretora de Vigilância em Saúde\nPrezados,\nEncaminho para verificação do setor.")).toBeNull();
+    expect(destinoCabecalhoDespacho("sem autor nem chip")).toBeNull();
+  });
+  // Cabeçalho ignorado (regra do usuário, 2026-12-09): "Requer agente
+  // anônimo" e "Envolvidos internos acompanhando" não são setor — nunca
+  // mudam o setor e nunca geram dúvida. "Requer agente anônimo" significa
+  // que o protocolo já foi resolvido e encaminhado ao cidadão, e será
+  // encerrado depois — mas não é "deu baixa" por si só, então o protocolo
+  // continua em andamento.
+  it("cabeçalho 'Requer agente anônimo' não muda o setor nem gera dúvida (e não é baixa)", () => {
+    const texto = `Ouvidoria 4.300/2026
+Assunto: Buraco na via
+Finalidade: Solicitação
+Despacho 1 - 4.300/2026
+Encaminhado 09/12/2026 10:00
+Anderson R. — SETA - OUV — Agente Administrativo
+↓
+Requer agente anônimo
+Prezados,
+Segue a resposta ao requerente.`;
+    const analise = analisarTexto1doc(texto);
+    expect(analise.situacao).toBe("em_andamento");
+    expect(analise.encaminhamento).toBeNull();
+    expect(analise.cabecalhoIgnorado).toMatchObject({ motivo: "requerente-anonimo" });
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+    expect(r.patch.local_atual_id).toBeUndefined();
+  });
+  it("cabeçalho 'Requerente anônimo' (variante) também é ignorado", () => {
+    const texto = `Ouvidoria 4.300/2026
+Assunto: Buraco na via
+Finalidade: Solicitação
+Despacho 1 - 4.300/2026
+Encaminhado 09/12/2026 10:00
+Anderson R. — SETA - OUV — Agente Administrativo
+↓
+Requerente anônimo
+Prezados,
+Segue a resposta ao requerente.`;
+    const analise = analisarTexto1doc(texto);
+    expect(analise.situacao).toBe("em_andamento");
+    expect(analise.cabecalhoIgnorado).toMatchObject({ motivo: "requerente-anonimo" });
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+  });
+  it("cabeçalho 'Envolvidos internos acompanhando' não muda o setor nem gera dúvida", () => {
+    const texto = `Ouvidoria 4.301/2026
+Assunto: Iluminação pública
+Finalidade: Solicitação
+Despacho 1 - 4.301/2026
+Encaminhado 09/12/2026 11:00
+Fabiana M.
+SMS - OUV - AB
+Diretora de Atenção Básica
+↓
+Envolvidos internos acompanhando
+Prezados,
+Segue para acompanhamento interno.`;
+    const analise = analisarTexto1doc(texto);
+    expect(analise.encaminhamento).toBeNull();
+    expect(analise.cabecalhoIgnorado).toMatchObject({ motivo: "envolvidos-internos" });
+    const SOSU = { secretaria_id: "sec-sosu", local_id: null, secretaria_atual_id: null, local_atual_id: null, resolucao: null };
+    const r = atualizacaoSetorAtual(SOSU, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+    expect(r.patch.local_atual_id).toBeUndefined();
+  });
+  it("despacho ignorado no cabeçalho não apaga encaminhamento anterior", () => {
+    const texto = `Ouvidoria 4.302/2026
+Assunto: Buraco na via
+Finalidade: Reclamação
+Despacho 1 - 4.302/2026
+Encaminhado 09/12/2026 09:00
+Anderson R. — SETA - OUV — Agente Administrativo
+Prezados, encaminhou para a Secretaria de Obras e Serviços Urbanos para os reparos.
+Despacho 2 - 4.302/2026
+Encaminhado 09/12/2026 11:00
+Fabiana M.
+SMS - OUV - AB
+Diretora de Atenção Básica
+↓
+Envolvidos internos acompanhando
+Prezados,
+Segue para acompanhamento interno.`;
+    const analise = analisarTexto1doc(texto);
+    expect(analise.cabecalhoIgnorado).toMatchObject({ motivo: "envolvidos-internos" });
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sosu" });
+  });
+  it("identifica destino ignorado no cabeçalho do despacho", () => {
+    expect(motivoDestinoCabecalhoIgnorado("Anderson R. — SETA - OUV — Agente Administrativo\n↓\nRequer agente anônimo\nPrezados,\nSegue a resposta.")).toBe("requerente-anonimo");
+    expect(motivoDestinoCabecalhoIgnorado("Anderson R. — SETA - OUV — Agente Administrativo\nRequerente anônimo\nPrezados,\nSegue a resposta.")).toBe("requerente-anonimo");
+    expect(motivoDestinoCabecalhoIgnorado("Fabiana M.\nSMS - OUV - AB\nDiretora de Atenção Básica\n↓\nEnvolvidos internos acompanhando\nPrezados,\nSegue.")).toBe("envolvidos-internos");
+    expect(motivoDestinoCabecalhoIgnorado("Caroline M.\nSMS - OUV - VGS\nDiretora de Vigilância em Saúde\n↓\nSEPLAN - ADM - C... ✓\nComissão Permanente de Fiscalização de Obras e Posturas\nPrezados,\nEncaminho para verificação do setor.")).toBeNull();
+    expect(motivoDestinoCabecalhoIgnorado("sem autor nem destino")).toBeNull();
+  });
+  // "Repassar" no texto (2026-12-09): a 3.571/2026 foi para Obras com base
+  // em "os dados já foram repassados à Secretaria de Obras...". O \b antes
+  // da preposição não casa "à" (JS: \b é ASCII) — a fronteira é explícita,
+  // senão o destino virava "a adoção das medidas cabíveis" e o protocolo
+  // ia para o setor do autor. Só move quando o texto identifica o setor.
+  it("caso 3.571/2026: 'repassados à Secretaria de Obras' move para Obras", () => {
+    const texto = `Ouvidoria 3.571/2026
+Assunto: Buraco na via
+Finalidade: Reclamação
+Despacho 1 - 3.571/2026
+Encaminhado 09/12/2026 09:00
+Anderson R. — SETA - OUV — Agente Administrativo
+Prezados, os dados já foram repassados à Secretaria de Obras para a adoção das medidas cabíveis.`;
+    const analise = analisarTexto1doc(texto);
+    expect(analise.encaminhamento?.origem).toBe("texto");
+    expect(analise.encaminhamento?.destino).toContain("Secretaria de Obras");
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sosu", local_atual_id: null });
+    expect(r.patch.resolucao).toBe("SETA - OUV → SOSU - OBRAS");
+  });
+  it("caso 3.054/2026: 'repassado para o responsável do calçamento' não move nada", () => {
+    const texto = `Ouvidoria 3.054/2026
+Assunto: Calçamento
+Finalidade: Reclamação
+Despacho 1 - 3.054/2026
+Encaminhado 09/12/2026 09:00
+Ivan Bruns Filho — SOSU - OUV - CU
+Prezados, o caso foi repassado para o responsável do calçamento para as providências.`;
+    const analise = analisarTexto1doc(texto);
+    expect(analise.encaminhamento?.destino).toContain("responsável do calçamento");
+    const SOSU = { secretaria_id: "sec-sosu", local_id: null, secretaria_atual_id: null, local_atual_id: null, resolucao: null };
+    const r = atualizacaoSetorAtual(SOSU, analise, SECRETARIAS, LOCAIS);
+    expect(r.patch.secretaria_atual_id).toBeUndefined();
+    expect(r.patch.local_atual_id).toBeUndefined();
+    // O fragmento sozinho não gera dúvida (destino sem referência a setor
+    // é "sem_setor", ignorado em silêncio); a dúvida vista na 3.054 real
+    // vem de outro conteúdo da página, fora deste fragmento.
+  });
+  it("detecção por texto casa 'à' como preposição e não casa 'aos' dentro de palavra", () => {
+    const enc = detectarEncaminhamentoEventos(eventos1doc(`09/12/2026 09:00\nAnderson R. — SETA - OUV\nPrezados, os dados já foram repassados à Secretaria de Obras para a adoção das medidas cabíveis.`));
+    expect(enc?.destino).toContain("Secretaria de Obras");
+    const caos = detectarEncaminhamentoEventos(eventos1doc(`09/12/2026 09:00\nAnderson R. — SETA - OUV\nPrezados, encaminhou o caos instalado para análise.`));
+    expect(caos?.destino).toBe("análise.");
   });
 });
 
