@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor, nomeCurtoSetor } from "../../local-docker/agente-1doc/parse.mjs";
+import { analisarTexto1doc, atualizacaoProtocolo, enderecoConferencia, precisaIA, validarRespostaIA, eventos1doc, detectarEncaminhamentoEventos, extrairUltimoDespachoEventos, casarSetorDestino, atualizacaoSetorAtual, extrairTagSetor, tagsSetorEvento, casaTagSetor, nomeCurtoSetor, destinoTruncado } from "../../local-docker/agente-1doc/parse.mjs";
 
 const EXEMPLO = `17/09/2026 14:16:49
 
@@ -301,6 +301,90 @@ arquivou. Despacho 9 - 3.462/2026 Respondido`;
     expect(r.duvida).toBeNull();
     expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sosu" });
     expect(r.patch.resolucao).toBe("FUNDEMA - OUV → SOSU - OBRAS");
+  });
+  it("caso 3.191/2026: destino truncado 'SOSU - Secretari...' resolve para SOSU e a origem é a tag de quem assinou", () => {
+    // Estrutura real da página (leitura do navegador, 08/12/2026): o
+    // cabeçalho "Despacho N" fica ANTES do carimbo, o Despacho 2
+    // ("Segue para seguimento e recolha dos entulhos") não tem verbo de
+    // encaminhamento listado e a linha "Destino:" vem cortada — sem o
+    // parse truncado o agente gravava SMS (a remetente) com Resolução
+    // "SETA - OUV → SMS - SAÚDE".
+    const texto = `Ouvidoria 3.191/2026
+Assunto: Condição sanitária irregular
+Finalidade: Reclamação
+Endereço: Brusque, SC, Brasil. 129 .
+Cidade: Brusque, Santa Catarina
+Data/hora : 15/09/2026 14:08:00
+Munícipe relata a ocorrência de descarte irregular de móveis na Rua NB 011, nº 129. Segundo o relato Informa que a situação vem ocasionando mau cheiro no local, além da formação de poças de água parada Diante do exposto, solicita fiscalização no local e a adoção das providências cabíveis.
+Despacho 1 - 3.191/2026
+Encaminhado 15/09/2026 14:11
+Anderson R. — SETA - OUV — Agente Administrativo
+Destino: SMS - OUV - VGS ...
+Prezados,
+Reforçamos que o cumprimento dos prazos estabelecidos é essencial para garantir a transparência, a eficiência administrativa e o direito do cidadão à resposta tempestiva, conforme previsto na Lei nº 13.460/2017.
+Após a resposta, solicitamos que faça o arquivamento da manifestação contribuindo para a melhoria dos indicadores de resolutividade.
+atenciosamente,
+Ouvidoria Municipal
+Anderson Duarte Lemmermeier da Rosa
+Agente Administrativo
+Despacho 2 - 3.191/2026
+Encaminhado 15/09/2026 15:17
+Caroline M. — SMS - OUV - VGS — Diretora de Vigilância em Saúde
+Destino: SOSU - Secretari...
+Prezados,
+Segue para seguimento e recolha dos entulhos.
+att,
+_
+Caroline Maçaneiro
+Diretora da Vigilância em Saúde
+09/10/2026 09:07:42
+Caroline Macaneiro — SMS - OUV - VGS
+arquivou.
+09/10/2026 09:07:42
+Caroline Macaneiro — SMS - OUV - VGS
+parou de acompanhar.`;
+    const analise = analisarTexto1doc(texto);
+    expect(analise.despachoConteudo.trecho).toContain("recolha dos entulhos");
+    const r = atualizacaoSetorAtual(VIGILANCIA, analise, SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.nome).toBe("SOSU - SECRETARIA DE OBRAS E SERVIÇOS URBANOS");
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sosu", local_atual_id: null });
+    expect(r.patch.setor_atual_despacho).toContain("recolha dos entulhos");
+    expect(r.patch.resolucao).toBe("SMS - OUV → SOSU - OBRAS");
+  });
+  it("destino truncado: 'SOSU - Secretari...' resolve a sigla; tag completa e tag de autor não casam", () => {
+    expect(destinoTruncado("Caroline M. SMS - OUV - VGS Diretora de Vigilância em Saúde SOSU - Secretari... Prezados, Segue para seguimento e recolha dos entulhos.")).toBe("SOSU");
+    expect(destinoTruncado("Destino: SMS - OUV - VGS ...")).toBeNull();
+    expect(destinoTruncado("Amanda Elisa Fuzon Visconti - SOSU - ENG")).toBeNull();
+    expect(destinoTruncado("sem destino aqui")).toBeNull();
+    expect(destinoTruncado("Destino: SMS - Vigilância...")).toBe("SMS");
+    expect(destinoTruncado("SOSU - Secretari... e SMS - Secretari...")).toBe("SOSU");
+  });
+  it("destino truncado com sigla desconhecida cai no fallback pela tag do autor", () => {
+    const texto = `Ouvidoria 3.191/2026
+Assunto: Condição sanitária irregular
+Finalidade: Reclamação
+Despacho 1 - 3.191/2026
+Encaminhado 15/09/2026 14:11
+Anderson R. — SETA - OUV — Agente Administrativo
+Destino: SMS - OUV - VGS ...
+Prezados, Reforçamos o cumprimento dos prazos.
+Despacho 2 - 3.191/2026
+Encaminhado 15/09/2026 15:17
+Caroline M. — SMS - OUV - VGS — Diretora de Vigilância em Saúde
+Destino: XYZ - Secretari...
+Prezados,
+Segue para seguimento e recolha dos entulhos.
+att,
+_
+Caroline Maçaneiro
+Diretora da Vigilância em Saúde
+09/10/2026 09:07:42
+Caroline Macaneiro — SMS - OUV - VGS
+arquivou.`;
+    const r = atualizacaoSetorAtual(VIGILANCIA, analisarTexto1doc(texto), SECRETARIAS, LOCAIS);
+    expect(r.duvida).toBeNull();
+    expect(r.patch).toMatchObject({ secretaria_atual_id: "sec-sms" });
   });
   it("conteúdo do último despacho vem do evento do carimbo do cabeçalho, não do evento que cita 'Despacho N' na cauda", () => {
     const texto = `Ouvidoria 3.462/2026
