@@ -12,7 +12,7 @@ import { useOuvidorzinhoHabilitado } from "@/hooks/use-ouvidorzinho-habilitado";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { usePodeTriar } from "@/hooks/use-pode-triar";
 import { idsOuvidorias1doc } from "@/lib/onedoc-batch";
-import { situacaoProtocolo, calcularPrazo, estavaAtrasadoNaData, esteveAbertoNoPeriodo, endOfMonthOrNow, CATEGORIAS, calcularSla, resumoOperacional, categoriaDoProtocolo, type CategoriaProtocolo } from "@/lib/prazo";
+import { situacaoProtocolo, calcularPrazo, estavaAtrasadoNaData, esteveAbertoNoPeriodo, endOfMonthOrNow, calcularSla, resumoOperacional, categoriaDoProtocolo, type CategoriaProtocolo } from "@/lib/prazo";
 import {
   AlertTriangle, CheckCircle2, Clock, FileText, Smile,
   Timer, Download, MapPin, TrendingUp, Lightbulb, Building, ShieldCheck, Activity,
@@ -28,6 +28,11 @@ import {
   desempenhoPorSecretaria,
   protocolosDoAno,
 } from "@/lib/dashboard-gargalo";
+import {
+  CATEGORIAS_RELATORIO,
+  categoriaRelatorio,
+  contarPorCategoriaRelatorio,
+} from "@/lib/categorias-relatorio";
 import {
   lerVersaoDashboardDaUrl,
   trocarVersaoDashboardNaUrl,
@@ -372,14 +377,11 @@ function Dashboard() {
     return meses;
   }, [allEnriched]);
 
-  // Distribuição por categoria
+  // Distribuição por categoria (padrão dos relatórios: pedido de informação
+  // conta como e-SIC, sem fatia separada)
   const categoriaData = useMemo(() => {
-    const counts: Record<string, number> = {};
-    filtrados.forEach(p => {
-      const c = categoriaDoProtocolo(p.tipo, p.categoria);
-      counts[c] = (counts[c] ?? 0) + 1;
-    });
-    return CATEGORIAS.map(c => ({
+    const counts = contarPorCategoriaRelatorio(filtrados);
+    return CATEGORIAS_RELATORIO.map(c => ({
       name: c.label,
       value: counts[c.value] ?? 0,
       color: CAT_COLORS[c.value],
@@ -1052,12 +1054,12 @@ function Dashboard() {
             <div className="mt-2 space-y-1">
               {categoriaData.map(d => {
                 const pct = total > 0 ? ((d.value / total) * 100).toFixed(2) : "0";
-                const cat = CATEGORIAS.find(c => c.label === d.name);
+                const cat = CATEGORIAS_RELATORIO.find(c => c.label === d.name);
                 return (
                   <button
                     key={d.name}
                     type="button"
-                    onClick={() => openDrill(`Categoria: ${d.name}`, p => categoriaDoProtocolo(p.tipo, p.categoria) === (cat?.value ?? "outros"))}
+                    onClick={() => openDrill(`Categoria: ${d.name}`, p => categoriaRelatorio(p.tipo, p.categoria) === (cat?.value ?? "outros"))}
                     className="w-full flex items-center gap-2 text-xs rounded px-1 py-0.5 hover:bg-muted/60 transition"
                   >
                     <span className="h-2 w-2 rounded-full shrink-0" style={{ background: d.color }} />
