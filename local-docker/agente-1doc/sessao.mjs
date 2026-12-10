@@ -17,6 +17,25 @@ export const ERRO_LINK = "link do 1Doc quebrado ou de outra ouvidoria; nada foi 
 // só a página em branco custa os 45s por tentativa.
 export const ESPERA_LOGIN_MS = 45000;
 
+// Espera máxima pelo conteúdo renderizado de uma página de ouvidoria.
+// O 1Doc monta a página via JS e ela pode ficar em branco por 2-5s após
+// o domcontentloaded (probe 2026-12-10); o waitForTimeout fixo de 1800ms
+// decidia sobre a página vazia e o cheque falhava.
+export const ESPERA_PAGINA_MS = 15000;
+
+/**
+ * Detecta a página "Login realizado! Você já esta logado como ..." que o
+ * 1Doc devolve no endereço de login quando a sessão já está ativa: é
+ * confirmação positiva do próprio 1Doc, sem formulário e sem Inbox
+ * (job e436c9ac, 2026-12-10 — o agente tratava como "sem formulário" e
+ * falhava o re-login 3 vezes seguidas). Não casa com a página de erro
+ * ("Senha, e-mail inválido") nem com a página em branco.
+ */
+export function jaLogado(texto) {
+  const t = String(texto || "");
+  return /login realizado/i.test(t) || /j[aá] est[aá] logado/i.test(t);
+}
+
 const log = (...a) => console.log(`[agente-1doc ${new Date().toLocaleTimeString("pt-BR")}]`, ...a);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -49,7 +68,7 @@ async function temCaptcha(page) {
  * valores de campos nem credenciais — só presença/visibilidade.
  */
 async function diagnosticoLogin(page, passo) {
-  let url = "", formUsuario = false, formSenha = false, inbox = false, erroSenha = false, captcha = false, textoLen = 0;
+  let url = "", formUsuario = false, formSenha = false, inbox = false, erroSenha = false, captcha = false, textoLen = 0, jaLogadoPagina = false;
   try { url = page.url(); } catch {}
   try { formUsuario = Boolean(await visivel(page, SEL_USUARIO)); } catch {}
   try { formSenha = Boolean(await visivel(page, SEL_SENHA)); } catch {}
@@ -59,8 +78,9 @@ async function diagnosticoLogin(page, passo) {
     textoLen = t.length;
     inbox = t.includes("Inbox");
     erroSenha = t.includes("Senha, e-mail inválido");
+    jaLogadoPagina = jaLogado(t);
   } catch {}
-  return `passo=${passo} url=${url} formUsuario=${formUsuario} formSenha=${formSenha} inbox=${inbox} erroSenha=${erroSenha} captcha=${captcha} textoLen=${textoLen}`;
+  return `passo=${passo} url=${url} formUsuario=${formUsuario} formSenha=${formSenha} inbox=${inbox} erroSenha=${erroSenha} captcha=${captcha} textoLen=${textoLen} jaLogado=${jaLogadoPagina}`;
 }
 
 /**
@@ -70,11 +90,16 @@ async function diagnosticoLogin(page, passo) {
  * login (erro=t) o campo pode não estar visível no instante da checagem —
  * foi assim que um login recusado passou por "OK" e o agente leu a tela de
  * login como se fosse a ouvidoria ("link quebrado").
+ * Exceção: a página "Login realizado! Você já esta logado como ..." é
+ * confirmação positiva do próprio 1Doc mesmo com a URL ainda na tela de
+ * login — a sessão está ativa, só não há Inbox nessa página.
  */
 export async function sessaoAtiva(page) {
+  let texto = "";
+  try { texto = await page.evaluate(() => document.body.innerText || ""); } catch { return false; }
+  if (jaLogado(texto)) return true;
   if (RE_LOGIN_URL.test(page.url())) return false;
   if (await visivel(page, ['input[type="password"]'])) return false;
-  const texto = await page.evaluate(() => document.body.innerText || "");
   return texto.includes("Inbox");
 }
 
@@ -89,9 +114,12 @@ export async function login(page, cfg) {
   await page.goto(cfg.url_login, { waitUntil: "domcontentloaded", timeout: 45000 });
   try {
     await page.waitForFunction(() => {
+      const t = document.body.innerText || "";
       const u = document.querySelector('input[name="usuario"], input[name="login"], input[name="email"], input[type="email"], input[type="text"]');
       const p = document.querySelector('input[name="senha"], input[name="password"], input[type="password"]');
-      return Boolean((u && p) || document.body.innerText.includes("Inbox"));
+      // "Login realizado" / "já esta logado" também encerra a espera: a
+      // sessão já está ativa e não há formulário para preencher.
+      return Boolean((u && p) || t.includes("Inbox") || /login realizado/i.test(t) || /j[aá] est[aá] logado/i.test(t));
     }, null, { timeout: ESPERA_LOGIN_MS });
   } catch { /* cai nas checagens abaixo */ }
   if (await sessaoAtiva(page)) return true; // já logado
@@ -117,6 +145,7 @@ export async function login(page, cfg) {
     await page.waitForFunction(() => {
       const t = document.body.innerText || "";
       if (t.includes("Senha, e-mail inválido")) return "erro";
+      if (/login realizado/i.test(t) || /j[aá] est[aá] logado/i.test(t)) return "ok";
       return !/pg=o(%2F|\/)login/i.test(location.href) && t.includes("Inbox") ? "ok" : "";
     }, null, { timeout: ESPERA_LOGIN_MS });
   } catch { /* cai na checagem abaixo */ }
@@ -142,6 +171,25 @@ export async function garantirSessao(page, cfg, tentativas = 3) {
 }
 
 /**
+ * Aguarda o conteúdo da página da ouvidoria renderizar (o 1Doc monta a
+ * página via JS). Não decide nada: só evita decidir sobre a página em
+ * branco. Retorna quando o texto é longo o bastante ou o número do
+ * protocolo já aparece; se o tempo estourar, as checagens abaixo decidem
+ * com o que há — uma página lenta nunca vira erro de link por si só.
+ */
+async function aguardarConteudoOuvidoria(page, numero) {
+  try {
+    await page.waitForFunction((num) => {
+      const t = document.body?.innerText || "";
+      if (t.length >= 500) return true;
+      const dig = String(num || "").split("/")[0].replace(/\D/g, "").replace(/^0+/, "");
+      if (!dig) return false;
+      return t.replace(/(\d)\.(?=\d{3}\b)/g, "$1").includes(dig);
+    }, numero, { timeout: ESPERA_PAGINA_MS });
+  } catch { /* página lenta: as checagens abaixo decidem com o que há */ }
+}
+
+/**
  * Lê a página da ouvidoria e devolve o innerText. A sessão pode cair entre
  * o goto e a leitura: nesse caso faz re-login e tenta de novo UMA vez antes
  * de marcar erro. Se o re-login falhar, lança ERRO_SESSAO (erro distinto do
@@ -151,12 +199,12 @@ export async function garantirSessao(page, cfg, tentativas = 3) {
 export async function lerPaginaOuvidoria(page, cfg, url, numero) {
   for (let tentativa = 1; tentativa <= 2; tentativa++) {
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
-    await page.waitForTimeout(1800);
+    await aguardarConteudoOuvidoria(page, numero);
     // Sessão caída? O campo de senha só existe na tela de login.
     if (await visivel(page, ['input[type="password"]'])) {
       if (!(await garantirSessao(page, cfg))) throw new Error(ERRO_SESSAO);
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45000 });
-      await page.waitForTimeout(1800);
+      await aguardarConteudoOuvidoria(page, numero);
     }
     const texto = await page.evaluate(() => document.body.innerText || "");
     if (paginaDaOuvidoria(texto, numero)) return texto;
