@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: vi.fn() } }));
 import { supabase } from "@/integrations/supabase/client";
 import { PROTOCOLOS_PAGE_SIZE, protocolosPaginaOptions, validarFiltrosProtocolos } from "./protocolos-listagem";
+import { currentMonthValue } from "./month-filter";
 
 describe("listagem paginada de protocolos", () => {
   it("usa páginas de 50 registros", () => {
@@ -25,6 +26,10 @@ describe("listagem paginada de protocolos", () => {
   });
   it("mantém busca só com números (ex.: 2450)", () => {
     expect(validarFiltrosProtocolos({ busca: 2450 }).busca).toBe("2450");
+  });
+  it("aceita o modo IPM e rejeita o modo antigo 'antigos'", () => {
+    expect(validarFiltrosProtocolos({ mes: "ipm" }).mes).toBe("ipm");
+    expect(validarFiltrosProtocolos({ mes: "antigos" }).mes).toBe(currentMonthValue());
   });
   it("não aceita no filtro da tela categorias fora da lista (Outros e informação)", () => {
     for (const categoria of ["outros", "pedido_informacao", "esic"]) {

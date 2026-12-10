@@ -98,7 +98,7 @@ function ProtocolosPage() {
     }
   }, [resultado, filtros.pagina, navigate]);
 
-  const carregarAntigos = mes === "antigos";
+  const carregarIpm = mes === "ipm";
   const { data: meses = [] } = useQuery({
     queryKey: ["protocolos", "meses"],
     queryFn: async () => {
@@ -115,7 +115,7 @@ function ProtocolosPage() {
       if (r.erros?.length) {
         toast.error(`Importados ${r.inseridos}. Erros: ${r.erros.slice(0, 2).join(" | ")}`);
       } else {
-        toast.success(`Importados ${r.inseridos} protocolos antigos (${r.pulados_duplicados} duplicados)`);
+        toast.success(`Importados ${r.inseridos} protocolos IPM (${r.pulados_duplicados} duplicados)`);
       }
       qc.invalidateQueries({ queryKey: ["protocolos"] });
     },
@@ -160,10 +160,10 @@ function ProtocolosPage() {
           <p className="text-sm text-muted-foreground" aria-live="polite">{isFetching ? "Carregando…" : total === 0 ? "0 protocolos" : `${(pagina - 1) * PROTOCOLOS_PAGE_SIZE + 1}–${(pagina - 1) * PROTOCOLOS_PAGE_SIZE + filtrados.length} de ${total} protocolos`}</p>
         </div>
         <div className="flex items-center gap-2">
-          {carregarAntigos && !isFetching && !error && total === 0 && !buscando && filtroStatus === "todos" && filtroTipo === "todos" && filtroCategoria === "todos" && filtroSec === "todos" && !dataIni && !dataFim && (
+          {carregarIpm && !isFetching && !error && total === 0 && !buscando && filtroStatus === "todos" && filtroTipo === "todos" && filtroCategoria === "todos" && filtroSec === "todos" && !dataIni && !dataFim && (
             <Button variant="secondary" onClick={() => importMutation.mutate()} disabled={importMutation.isPending}>
               <Download className="h-4 w-4 mr-1" />
-              {importMutation.isPending ? "Importando…" : "Importar antigos"}
+              {importMutation.isPending ? "Importando…" : "Importar IPM"}
             </Button>
           )}
           <NovoProtocoloDialog secretarias={secretarias} locais={locais} />
@@ -214,7 +214,7 @@ function ProtocolosPage() {
           <SelectTrigger className="w-[170px]"><SelectValue placeholder="Mês" /></SelectTrigger>
           <SelectContent className="max-h-[320px]">
             <SelectItem value="all">Todos os meses</SelectItem>
-            <SelectItem value="antigos">Protocolos Antigos</SelectItem>
+            <SelectItem value="ipm">IPM</SelectItem>
             {opcoesMes.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
           </SelectContent>
         </Select>
@@ -265,7 +265,7 @@ function ProtocolosPage() {
                       <SlaBadge protocolo={p as any} />
                       {(p as any).origem && (
                         <Badge variant="outline" className="text-[10px] bg-primary/5 border-primary/30 text-primary">
-                          {(p as any).origem}
+                          {String((p as any).origem).startsWith("ipm") ? "IPM" : (p as any).origem}
                         </Badge>
                       )}
                       {(p as any).sigilo && (p as any).sigilo !== "publico" && (

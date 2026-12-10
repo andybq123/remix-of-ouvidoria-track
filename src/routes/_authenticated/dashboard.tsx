@@ -207,7 +207,7 @@ function Dashboard() {
     [protocolos],
   );
 
-  // Antigos já estão no banco (origem 'antigo:*') — não fazer merge do JSON aqui.
+  // IPM já está no banco (origem 'ipm*') — não fazer merge do JSON aqui.
   const allEnriched = useMemo(
     () => [...enriched].sort(sortProtocolosPorNumero),
     [enriched],

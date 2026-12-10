@@ -64,6 +64,15 @@ function formatNumero(n: number, ano: number): string {
   return `${n.toLocaleString("pt-BR")}/${ano}`;
 }
 
+// Regra IPM (decisão do usuário, 2026-12-10): a primeira ouvidoria no 1Doc é
+// a 597/2026; <597/2026 e todo 2025 ou antes são do IPM (sistema antigo).
+// A importação marca a origem na hora: 'ipm:<fonte>' para as do IPM,
+// 'antigo:<fonte>' para as demais (protocolos do 1Doc importados do legado).
+export function origemImportacaoLegado(ano: number, numero: number, source: string): string {
+  const ipm = ano <= 2025 || (ano === 2026 && numero < 597);
+  return `${ipm ? "ipm" : "antigo"}:${source}`;
+}
+
 function matchSecretariaId(
   source: string,
   setor: string | null,
@@ -156,7 +165,7 @@ export const importarProtocolosAntigos = createServerFn({ method: "POST" })
         solicitante,
         data_abertura: r.data,
         secretaria_id,
-        origem: `antigo:${r.source}`,
+        origem: origemImportacaoLegado(ano, r.numero, r.source),
         sigilo: "publico",
         prorrogado: false,
         triagem_pendente: false,
@@ -206,7 +215,7 @@ export const reverterImportacaoAntigos = createServerFn({ method: "POST" })
     const { error, count } = await supabase
       .from("protocolos")
       .delete({ count: "exact" })
-      .like("origem", "antigo:%");
+      .or("origem.like.antigo:%,origem.like.ipm:%");
     if (error) throw error;
     return { removidos: count ?? 0 };
   });
@@ -218,7 +227,7 @@ export const contarProtocolosAntigosImportados = createServerFn({ method: "GET" 
     const { count, error } = await supabase
       .from("protocolos")
       .select("id", { count: "exact", head: true })
-      .like("origem", "antigo:%");
+      .or("origem.like.antigo:%,origem.like.ipm:%");
     if (error) throw error;
     return { total: count ?? 0 };
   });

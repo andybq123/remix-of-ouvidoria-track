@@ -17,7 +17,7 @@ export function validarFiltrosProtocolos(search: Partial<Record<"busca" | "statu
     tipo: option("tipo", ["todos", "ouvidoria", "lai", "esic"]),
     categoria: option("categoria", ["todos", "elogio", "reclamacao", "denuncia", "solicitacao", "sugestao"]),
     secretaria: /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(text("secretaria")) ? text("secretaria") : "todos",
-    mes: /^(\d{4}-(0[1-9]|1[0-2])|all|antigos)$/.test(mes) ? mes : currentMonthValue(),
+    mes: /^(\d{4}-(0[1-9]|1[0-2])|all|ipm)$/.test(mes) ? mes : currentMonthValue(),
     dataIni: date("dataIni"), dataFim: date("dataFim"),
     pagina: Number.isSafeInteger(pagina) && pagina > 0 ? pagina : 1,
   };
