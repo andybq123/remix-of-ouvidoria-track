@@ -94,7 +94,7 @@ function RelatoriosPage() {
     queryFn: async () => (await supabase.from("locais").select("id, nome, secretaria_id").order("nome")).data ?? [],
   });
 
-  // Mescla protocolos antigos (planilhas históricas) ao dataset dos relatórios.
+  // Mescla protocolos do IPM (planilhas históricas) ao dataset dos relatórios.
   const protocolosComAntigos = useMemo(() => {
     const antigos = buildProtocolosAntigos(
       (secretarias as any[]).map((s) => ({ id: s.id, nome: s.nome })),

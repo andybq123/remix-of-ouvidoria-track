@@ -55,11 +55,11 @@ const isAtrasada = (r: Pick<Record, "source" | "numero">) =>
 export const Route = createFileRoute("/_authenticated/protocolos-antigos/")({
   head: () => ({
     meta: [
-      { property: "og:title", content: "Protocolos antigos | OuviDesk" },
-      { property: "og:description", content: "Protocolos antigos da Ouvidoria Municipal de Brusque." },
+      { property: "og:title", content: "IPM | OuviDesk" },
+      { property: "og:description", content: "Protocolos do IPM (sistema antigo) da Ouvidoria Municipal de Brusque." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
-      { title: "Protocolos Antigos — Ouvidorias" },
+      { title: "IPM — Ouvidorias" },
       {
         name: "description",
         content:
@@ -133,7 +133,7 @@ function ImportacaoControls() {
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Importar protocolos antigos?</AlertDialogTitle>
+              <AlertDialogTitle>Importar protocolos do IPM?</AlertDialogTitle>
               <AlertDialogDescription>
                 Isso inserirá os registros históricos na tabela principal de protocolos, respeitando o mesmo padrão de numeração. Duplicatas serão ignoradas. A operação é reversível.
               </AlertDialogDescription>
@@ -154,7 +154,7 @@ function ImportacaoControls() {
             <AlertDialogHeader>
               <AlertDialogTitle>Reverter importação?</AlertDialogTitle>
               <AlertDialogDescription>
-                Todos os protocolos com origem "antigo:*" serão apagados do sistema. Esta ação não afeta o JSON histórico exibido aqui.
+                Todos os protocolos importados (origem "antigo:*" ou "ipm:*") serão apagados do sistema. Esta ação não afeta o JSON histórico exibido aqui.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -343,7 +343,7 @@ function Dashboard() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-              Protocolos Antigos — Ouvidorias
+              IPM — Ouvidorias
             </h1>
             <p className="mt-1 text-sm text-slate-500">
               Consolidação de {ALL.length.toLocaleString("pt-BR")} registros históricos de ouvidoria para exportação e análise.
@@ -351,7 +351,7 @@ function Dashboard() {
           </div>
           <ImportacaoControls />
         </div>
-        {ALL.length === 0 && <p className="mt-3 rounded-md border bg-muted/40 p-3 text-sm">Não há planilhas antigas embutidas nesta versão. Para carregar seus dados, use Configurações → Backup e importe seu arquivo. Os registros importados aparecerão em Protocolos e Relatórios.</p>}
+        {ALL.length === 0 && <p className="mt-3 rounded-md border bg-muted/40 p-3 text-sm">Não há planilhas do IPM embutidas nesta versão. Para carregar seus dados, use Configurações → Backup e importe seu arquivo. Os registros importados aparecerão em Protocolos e Relatórios.</p>}
       </div>
 
       <section className="grid grid-cols-3 gap-3">
