@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 // @ts-expect-error módulo JS compartilhado com o agente da VPS
-import { login, sessaoAtiva, garantirSessao, lerPaginaOuvidoria, ERRO_SESSAO, ERRO_LINK, ESPERA_LOGIN_MS } from "../../local-docker/agente-1doc/sessao.mjs";
+import { login, sessaoAtiva, garantirSessao, lerPaginaOuvidoria, jaLogado, ERRO_SESSAO, ERRO_LINK, ESPERA_LOGIN_MS, ESPERA_PAGINA_MS } from "../../local-docker/agente-1doc/sessao.mjs";
 
 /** Captura as linhas de console.log do agente durante o teste. */
 function capturarLog() {
@@ -18,6 +18,7 @@ const LOGIN_TEXT = "Boas-vindas à Prefeitura Municipal de Brusque\nE-mail*\nSen
 const CENTRAL_TEXT = "Início\nInbox\nNovo\nCentral de Ações\nOlá, Anderson";
 const DOC_TEXT = " Inbox \n Novo \n Listar \n Ouvidoria 3.969/2026 Recebida Arquivado Alta\nFinalidade*: Reclamação";
 const DOC_OUTRA = " Inbox \n Novo \n Listar \n Ouvidoria 3.880/2026 Recebida Alta\nFinalidade*: Solicitação";
+const TEXTO_JA_LOGADO = "Login realizado! Você já esta logado como Anderson";
 
 /** Página falsa do Playwright: modela login, sessão e redirecionamentos do 1Doc. */
 function paginaFalsa(cfg: { senha: string }) {
@@ -30,9 +31,12 @@ function paginaFalsa(cfg: { senha: string }) {
   let submits = 0;
   let gotos = 0;
   let branco = false; // simula o 1Doc devolvendo página em branco no login
+  let telaJaLogado = false; // goto do login devolve "Login realizado" (sessão ativa)
+  let lento = false; // página da ouvidoria renderiza em branco e depois o conteúdo
+  let renderPronto = false;
 
   const doc = () => ({
-    body: { innerText: texto },
+    body: { innerText: lento && !renderPronto ? "" : texto },
     querySelector: (sel: string) => {
       if (/input/.test(sel) && formVisivel) return {};
       return null;
@@ -67,12 +71,16 @@ function paginaFalsa(cfg: { senha: string }) {
     _logar: () => { logado = true; },
     _deslogar: () => { logado = false; },
     _modoBranco: () => { branco = true; },
+    _modoJaLogado: () => { telaJaLogado = true; logado = true; },
+    _docLento: () => { lento = true; renderPronto = false; },
+    _avancarRender: () => { renderPronto = true; },
     _textoDoc: (t: string) => { /* texto da próxima página de ouvidoria */ (page as any)._docTexto = t; },
     url: () => url,
     goto: async (destino: string) => {
       gotos++;
       if (destino === URL_LOGIN) {
         if (branco) { url = "https://brusque.1doc.com.br/erro"; texto = ""; formVisivel = false; senhaVisivel = false; return; }
+        if (telaJaLogado && logado) { url = URL_LOGIN; texto = TEXTO_JA_LOGADO; formVisivel = false; senhaVisivel = false; return; }
         if (logado) { url = URL_CENTRAL; texto = CENTRAL_TEXT; formVisivel = false; senhaVisivel = false; }
         else { url = URL_LOGIN; texto = LOGIN_TEXT; formVisivel = true; senhaVisivel = true; }
         return;
@@ -91,13 +99,20 @@ function paginaFalsa(cfg: { senha: string }) {
       url = destino; texto = ""; formVisivel = false; senhaVisivel = false;
     },
     waitForTimeout: async () => {},
-    waitForFunction: async (fn: Function) => {
+    waitForFunction: async (fn: Function, arg?: any) => {
       const g = globalThis as any;
       const docAntigo = g.document;
       const locAntigo = g.location;
-      g.document = doc();
-      g.location = { href: url };
-      try { if (fn()) return true; } finally { g.document = docAntigo; g.location = locAntigo; }
+      try {
+        // O Playwright real faz polling; a falsa avalia até 4 vezes e
+        // avança a renderização entre as tentativas (modo _docLento).
+        for (let tent = 0; tent < 4; tent++) {
+          g.document = doc();
+          g.location = { href: url };
+          if (fn(arg)) return true;
+          (page as any)._avancarRender();
+        }
+      } finally { g.document = docAntigo; g.location = locAntigo; }
       throw new Error("timeout");
     },
     waitForLoadState: async () => {},
@@ -145,6 +160,48 @@ describe("sessão do 1Doc (login frágil)", () => {
     page._logar();
     expect(await login(page, CFG)).toBe(true);
     expect(page._estado().submits).toBe(0);
+  });
+
+  it("jaLogado detecta a página 'Login realizado' (job e436c9ac, 2026-12-10)", () => {
+    expect(jaLogado("Login realizado! Você já esta logado como Anderson")).toBe(true);
+    expect(jaLogado("Login realizado! Você já está logado como Anderson")).toBe(true);
+    // Página de erro e página em branco NÃO são "já logado".
+    expect(jaLogado("Boas-vindas à Prefeitura Municipal de Brusque\nE-mail*\nSenha*\nLogin\nSenha, e-mail inválido")).toBe(false);
+    expect(jaLogado("")).toBe(false);
+    expect(jaLogado(null)).toBe(false);
+  });
+
+  it("login() retorna true na página 'Login realizado' sem submeter o formulário", async () => {
+    // Regressão do job e436c9ac (2026-12-10): a sessão estava ativa, o
+    // 1Doc devolveu "Login realizado! Você já esta logado..." no endereço
+    // de login (243 chars, sem formulário e sem Inbox) e o agente falhou
+    // o re-login 3 vezes com "sem formulário visível".
+    const page = paginaFalsa(CFG);
+    page._modoJaLogado();
+    expect(await login(page, CFG)).toBe(true);
+    expect(page._estado().submits).toBe(0);
+  });
+
+  it("sessaoAtiva() retorna true na página 'Login realizado' mesmo na URL de login", async () => {
+    const page = paginaFalsa(CFG);
+    page._modoJaLogado();
+    await page.goto(URL_LOGIN);
+    expect(page.url()).toContain("o%2Flogin");
+    expect(await sessaoAtiva(page)).toBe(true);
+  });
+
+  it("ESPERA_PAGINA_MS cobre a renderização lenta do 1Doc (2-5s em branco no probe)", () => {
+    expect(ESPERA_PAGINA_MS).toBe(15000);
+  });
+
+  it("lerPaginaOuvidoria aguarda o conteúdo renderizar em vez de falhar na página em branco", async () => {
+    // Regressão do job e436c9ac: o waitForTimeout fixo de 1800ms decidia
+    // sobre a página vazia e paginaDaOuvidoria falhava antes do JS
+    // renderizar (2-5s de tela em branco no probe de 2026-12-10).
+    const page = paginaFalsa(CFG);
+    page._logar();
+    page._docLento();
+    expect(await lerPaginaOuvidoria(page, CFG, URL_DOC, "3.969/2026")).toContain("3.969/2026");
   });
 
   it("login sem formulário e sem sessão retorna false (nunca assume 'já logado')", async () => {
