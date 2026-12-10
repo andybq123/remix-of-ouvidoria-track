@@ -1,7 +1,7 @@
 import { CATEGORIAS_RELATORIO, categoriaRelatorio, rotuloCategoriaRelatorio } from "@/lib/categorias-relatorio";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,15 @@ import autoTable from "jspdf-autotable";
 import { exportarExcel, cabecalhoPDF, rodapeAssinaturaPDF } from "@/lib/relatorio-export";
 import { fetchAllPaginated } from "@/lib/fetch-all";
 import { sortProtocolosPorNumero } from "@/lib/sort-protocolos";
+import { ProtocoloDetailDialog } from "@/components/protocolo-detail-dialog";
+import { RelatorioDrilldownDialog } from "@/components/relatorio-drilldown-dialog";
+import {
+  categoriaValorPorRotulo,
+  filtrarProtocolosDrilldown,
+  mesKeyDoMesAbreviado,
+  tituloDrilldown,
+  type DrilldownFiltro,
+} from "@/lib/relatorio-drilldown";
 
 export const Route = createFileRoute("/_authenticated/relatorios/secretaria/$id")({
   head: () => ({ meta: [
@@ -33,12 +42,37 @@ const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "O
 const MESES_FULL = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 const COLORS = ["#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316"];
 
+// Botão sem aparência de botão: marca um agregado como clicável (abre o
+// drill-down) sem mudar o visual da tabela ou da lista — só o cursor e um
+// leve destaque no hover denunciam o clique.
+function AgregadoClicavel({ titulo, onClick, className, children }: {
+  titulo: string;
+  onClick: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={titulo}
+      onClick={onClick}
+      className={`cursor-pointer rounded-sm hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${className ?? ""}`}
+    >
+      {children}
+    </button>
+  );
+}
+
 function SecretariaRelatorio() {
   const { id } = Route.useParams();
   const printRef = useRef<HTMLDivElement>(null);
   const [mes, setMes] = useState<string>("all");
   const [ano, setAno] = useState<string>(String(new Date().getFullYear()));
   const [localId, setLocalId] = useState<string>("all");
+  // Drill-down: o agregado clicado; null fecha o diálogo. O detalhe abre por
+  // cima do drill-down (mesmo padrão do dashboard) e voltar fecha só ele.
+  const [drill, setDrill] = useState<DrilldownFiltro | null>(null);
+  const [detail, setDetail] = useState<any | null>(null);
 
   const { data: secretaria } = useQuery({
     queryKey: ["secretaria", id],
@@ -98,15 +132,25 @@ function SecretariaRelatorio() {
 
   const periodoTexto = mes === "all" ? `Ano ${ano}` : `${MESES_FULL[parseInt(mes, 10) - 1]}/${ano}`;
 
-  // Estatísticas exclusivas da unidade selecionada
-  const unidadeDetalhe = useMemo(() => {
-    if (!localSelecionado) return null;
-    // Evolução dos últimos 12 meses (independente do filtro de mês/ano)
-    const base = protocolosAll.filter(p => {
+  // Mapa id → nome de unidade, usado pelo drill-down para resolver a unidade
+  // de cada protocolo com o mesmo critério da tabela tipo × unidade.
+  const locaisMap = useMemo(() => new Map((locais as any[]).map((l) => [l.id, l.nome])), [locais]);
+
+  // Protocolos da unidade selecionada (todos os meses — é a base do gráfico
+  // de evolução e do drill-down dele, que ignora o filtro de mês/ano).
+  const unidadeBase = useMemo(() => {
+    if (!localSelecionado) return [] as any[];
+    return protocolosAll.filter((p) => {
       if (localSelecionado.id === "__sem__") return !(p as any).local_id;
       return (p as any).local_id === localSelecionado.id;
     });
-    const evolucao: { mes: string; total: number; concluidos: number }[] = [];
+  }, [localSelecionado, protocolosAll]);
+
+  // Estatísticas exclusivas da unidade selecionada
+  const unidadeDetalhe = useMemo(() => {
+    if (!localSelecionado) return null;
+    const base = unidadeBase;
+    const evolucao: { mes: string; chave: string; total: number; concluidos: number }[] = [];
     const now = new Date();
     for (let i = 11; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -114,6 +158,7 @@ function SecretariaRelatorio() {
       const naquele = base.filter(p => p.data_abertura.startsWith(key));
       evolucao.push({
         mes: `${MESES[d.getMonth()]}/${String(d.getFullYear()).slice(2)}`,
+        chave: key,
         total: naquele.length,
         concluidos: naquele.filter(p => p.status === "concluido").length,
       });
@@ -140,7 +185,7 @@ function SecretariaRelatorio() {
         )
       : null;
     return { evolucao, topAssuntos, tempoMedio, totalHistorico: base.length };
-  }, [localSelecionado, protocolosAll, protocolos]);
+  }, [localSelecionado, unidadeBase, protocolos]);
 
   const stats = useMemo(() => {
     const enriched = protocolos.map(p => ({ ...p, _s: situacaoProtocolo(p as any) }));
@@ -216,6 +261,7 @@ function SecretariaRelatorio() {
       });
       return {
         categoria: c.label,
+        categoriaValor: c.value,
         total: filtered.length,
         concluidos,
         abertos,
@@ -236,6 +282,50 @@ function SecretariaRelatorio() {
     });
     return MESES.map((m, i) => ({ mes: m, total: counts[i] }));
   }, [protocolos]);
+
+  // Unidades agregadas na fatia "Outros (N)" do gráfico por unidade.
+  const locaisOutros = useMemo(
+    () => (localData.length > 9 ? localData.slice(8).map((d) => d.name) : []),
+    [localData],
+  );
+
+  // Itens do drill-down: o filtro exato do agregado clicado sobre o conjunto
+  // já filtrado da página (ano/mês/unidade). Só o gráfico de evolução usa
+  // outra base — a unidade selecionada em todos os meses — porque ele mesmo
+  // ignora o filtro de mês/ano.
+  const drillItems = useMemo(() => {
+    if (!drill) return [];
+    const base = drill.kind === "unidade-mes" ? unidadeBase : protocolos;
+    return filtrarProtocolosDrilldown(base, drill, locaisMap).sort(sortProtocolosPorNumero);
+  }, [drill, protocolos, unidadeBase, locaisMap]);
+  const drillData = useMemo(
+    () => (drill ? { titulo: tituloDrilldown(drill), items: drillItems } : null),
+    [drill, drillItems],
+  );
+
+  // Abertura do drill-down a partir dos rótulos exibidos nos gráficos.
+  const abrirCategoria = (rotulo: string | undefined) => {
+    if (!rotulo) return;
+    const valor = categoriaValorPorRotulo(rotulo);
+    if (valor) setDrill({ kind: "categoria", categoria: valor });
+  };
+  const abrirUnidade = (nome: string | undefined) => {
+    if (!nome) return;
+    if (nome.startsWith("Outros (")) {
+      if (locaisOutros.length) setDrill({ kind: "unidades", unidades: locaisOutros });
+      return;
+    }
+    setDrill({ kind: "unidade", unidade: nome });
+  };
+  const abrirMes = (abreviado: string | undefined) => {
+    if (!abreviado) return;
+    const chave = mesKeyDoMesAbreviado(abreviado, new Date().getFullYear());
+    if (chave) setDrill({ kind: "mes", mesKey: chave });
+  };
+  const abrirUnidadeMes = (chave: string | undefined, status: "todos" | "concluidos") => {
+    if (!chave || !localSelecionado) return;
+    setDrill({ kind: "unidade-mes", unidade: localSelecionado.nome, mesKey: chave, status });
+  };
 
   function exportPDF() {
     if (!secretaria) return;
@@ -430,8 +520,8 @@ function SecretariaRelatorio() {
                       <YAxis allowDecimals={false} className="text-xs" />
                       <Tooltip content={<ChartTooltipContent unit="protocolos" />} cursor={{ fill: "hsl(var(--muted)/0.4)" }} />
                       <Legend formatter={(v) => <span className="text-xs">{v}</span>} />
-                      <Bar dataKey="total" name="Abertos" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="concluidos" name="Concluídos" fill="#10b981" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="total" name="Abertos" fill="#3b82f6" radius={[4, 4, 0, 0]} style={{ cursor: "pointer" }} onClick={(d: any) => abrirUnidadeMes(d?.payload?.chave, "todos")} />
+                      <Bar dataKey="concluidos" name="Concluídos" fill="#10b981" radius={[4, 4, 0, 0]} style={{ cursor: "pointer" }} onClick={(d: any) => abrirUnidadeMes(d?.payload?.chave, "concluidos")} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -442,10 +532,12 @@ function SecretariaRelatorio() {
                   ) : (
                     <ul className="space-y-1.5 text-sm max-h-[240px] overflow-y-auto pr-1">
                       {unidadeDetalhe.topAssuntos.map((a, i) => (
-                        <li key={a.name} className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground w-5 text-right">{i + 1}.</span>
-                          <span className="flex-1 truncate" title={a.name}>{a.name}</span>
-                          <Badge variant="outline" className="text-xs">{a.value}</Badge>
+                        <li key={a.name}>
+                          <AgregadoClicavel titulo={`Ver protocolos com assunto ${a.name}`} onClick={() => setDrill({ kind: "assunto", assunto: a.name })} className="flex items-center gap-2 w-full text-left px-1 py-0.5">
+                            <span className="text-xs text-muted-foreground w-5 text-right">{i + 1}.</span>
+                            <span className="flex-1 truncate" title={a.name}>{a.name}</span>
+                            <Badge variant="outline" className="text-xs">{a.value}</Badge>
+                          </AgregadoClicavel>
                         </li>
                       ))}
                     </ul>
@@ -458,13 +550,21 @@ function SecretariaRelatorio() {
 
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           {[
-            { label: "Total", value: stats.total, color: "text-foreground" },
-            { label: "Abertos", value: stats.abertos, color: "text-blue-600" },
-            { label: "Concluídos", value: stats.concluidos, color: "text-green-600" },
-            { label: "Vencidos", value: stats.vencidos, color: "text-destructive" },
-            { label: "No prazo", value: stats.noPrazo, color: "text-amber-600" },
+            { label: "Total", value: stats.total, color: "text-foreground", filtro: { kind: "todos" } as DrilldownFiltro },
+            { label: "Abertos", value: stats.abertos, color: "text-blue-600", filtro: { kind: "status", status: "abertos" } as DrilldownFiltro },
+            { label: "Concluídos", value: stats.concluidos, color: "text-green-600", filtro: { kind: "status", status: "concluidos" } as DrilldownFiltro },
+            { label: "Vencidos", value: stats.vencidos, color: "text-destructive", filtro: { kind: "status", status: "vencidos" } as DrilldownFiltro },
+            { label: "No prazo", value: stats.noPrazo, color: "text-amber-600", filtro: { kind: "status", status: "noPrazo" } as DrilldownFiltro },
           ].map(s => (
-            <Card key={s.label}>
+            <Card
+              key={s.label}
+              className="cursor-pointer hover:border-primary/40 transition"
+              onClick={() => setDrill(s.filtro)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDrill(s.filtro); } }}
+              title={`Ver protocolos — ${s.label.toLowerCase()}`}
+            >
               <CardContent className="pt-4">
                 <div className="text-xs text-muted-foreground">{s.label}</div>
                 <div className={`text-2xl font-bold ${s.color}`}>{s.value}</div>
@@ -496,10 +596,12 @@ function SecretariaRelatorio() {
                       stroke="#ffffff"
                       strokeWidth={2}
                       labelLine={false}
+                      style={{ cursor: "pointer" }}
+                      onClick={(d: any) => abrirCategoria(d?.payload?.name ?? d?.name)}
                       label={({ percent }: any) => percent > 0.05 ? `${(percent * 100).toFixed(0)}%` : ""}
                     >
                       {categoriaData.map((d, i) => (
-                        <Cell key={i} fill={d.name === "Pedido e-SIC" ? "#0f766e" : COLORS[i % COLORS.length]} />
+                        <Cell key={i} fill={d.name === "Pedido e-SIC" ? "#0f766e" : COLORS[i % COLORS.length]} style={{ cursor: "pointer" }} />
                       ))}
                     </Pie>
                     <Tooltip content={<ChartTooltipContent unit="protocolos" total={categoriaTotal} />} />
@@ -542,10 +644,12 @@ function SecretariaRelatorio() {
                           stroke="#ffffff"
                           strokeWidth={2}
                           labelLine={false}
+                          style={{ cursor: "pointer" }}
+                          onClick={(d: any) => abrirUnidade(d?.payload?.name ?? d?.name)}
                           label={({ percent }: any) => percent > 0.07 ? `${(percent * 100).toFixed(0)}%` : ""}
                         >
                           {localChartData.map((_, i) => (
-                            <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                            <Cell key={i} fill={COLORS[i % COLORS.length]} style={{ cursor: "pointer" }} />
                           ))}
                         </Pie>
                         <Tooltip content={<ChartTooltipContent unit="protocolos" total={localTotal} />} />
@@ -558,13 +662,15 @@ function SecretariaRelatorio() {
                   </div>
                   <ul className="max-h-[280px] overflow-y-auto pr-1 space-y-1.5 text-xs min-w-[140px] max-w-[200px]">
                     {localChartData.map((d, i) => (
-                      <li key={d.name} className="flex items-center gap-2">
-                        <span
-                          className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: COLORS[i % COLORS.length] }}
-                        />
-                        <span className="truncate flex-1" title={d.name}>{d.short}</span>
-                        <span className="tabular-nums text-muted-foreground">{d.value}</span>
+                      <li key={d.name}>
+                        <AgregadoClicavel titulo={`Ver protocolos de ${d.name}`} onClick={() => abrirUnidade(d.name)} className="flex items-center gap-2 w-full text-left px-1 py-0.5">
+                          <span
+                            className="inline-block h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: COLORS[i % COLORS.length] }}
+                          />
+                          <span className="truncate flex-1" title={d.name}>{d.short}</span>
+                          <span className="tabular-nums text-muted-foreground">{d.value}</span>
+                        </AgregadoClicavel>
                       </li>
                     ))}
                   </ul>
@@ -594,9 +700,9 @@ function SecretariaRelatorio() {
                     interval={0}
                   />
                   <Tooltip content={<ChartTooltipContent unit="protocolos" total={localTotal} />} cursor={{ fill: "hsl(var(--muted)/0.4)" }} />
-                  <Bar dataKey="value" radius={[0, 4, 4, 0]} label={{ position: "right", fontSize: 11 }}>
+                  <Bar dataKey="value" radius={[0, 4, 4, 0]} style={{ cursor: "pointer" }} onClick={(d: any) => abrirUnidade(d?.payload?.name)} label={{ position: "right", fontSize: 11 }}>
                     {topLocalData.map((_, i) => (
-                      <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                      <Cell key={i} fill={COLORS[i % COLORS.length]} style={{ cursor: "pointer" }} />
                     ))}
                   </Bar>
                 </BarChart>
@@ -625,17 +731,39 @@ function SecretariaRelatorio() {
                 )}
                 {crossTab.map(row => (
                   <tr key={row.categoria} className="border-b hover:bg-secondary/30 align-top">
-                    <td className="py-2 px-3 font-medium">{row.categoria}</td>
-                    <td className="py-2 px-2 text-center">{row.total}</td>
-                    <td className="py-2 px-2 text-center text-green-600">{row.concluidos}</td>
-                    <td className="py-2 px-2 text-center text-blue-600">{row.abertos}</td>
-                    <td className="py-2 px-2 text-center text-destructive">{row.vencidos}</td>
+                    <td className="py-2 px-3 font-medium">
+                      <AgregadoClicavel titulo={`Ver protocolos de ${row.categoria}`} onClick={() => setDrill({ kind: "categoria", categoria: row.categoriaValor })}>
+                        {row.categoria}
+                      </AgregadoClicavel>
+                    </td>
+                    <td className="py-2 px-2 text-center">
+                      <AgregadoClicavel titulo={`Ver protocolos de ${row.categoria}`} onClick={() => setDrill({ kind: "categoria", categoria: row.categoriaValor })} className="px-2">
+                        {row.total}
+                      </AgregadoClicavel>
+                    </td>
+                    <td className="py-2 px-2 text-center text-green-600">
+                      <AgregadoClicavel titulo={`Ver ${row.categoria} concluídos`} onClick={() => setDrill({ kind: "categoria-status", categoria: row.categoriaValor, status: "concluidos" })} className="px-2">
+                        {row.concluidos}
+                      </AgregadoClicavel>
+                    </td>
+                    <td className="py-2 px-2 text-center text-blue-600">
+                      <AgregadoClicavel titulo={`Ver ${row.categoria} abertos`} onClick={() => setDrill({ kind: "categoria-status", categoria: row.categoriaValor, status: "abertos" })} className="px-2">
+                        {row.abertos}
+                      </AgregadoClicavel>
+                    </td>
+                    <td className="py-2 px-2 text-center text-destructive">
+                      <AgregadoClicavel titulo={`Ver ${row.categoria} vencidos`} onClick={() => setDrill({ kind: "categoria-status", categoria: row.categoriaValor, status: "vencidos" })} className="px-2">
+                        {row.vencidos}
+                      </AgregadoClicavel>
+                    </td>
                     <td className="py-2 px-3">
                       <div className="flex flex-wrap gap-1">
                         {row.unidades.map(([nome, qtd]) => (
-                          <Badge key={nome} variant="outline" className="text-xs">
-                            {nome} · {qtd}
-                          </Badge>
+                          <AgregadoClicavel key={nome} titulo={`Ver ${row.categoria} de ${nome}`} onClick={() => setDrill({ kind: "categoria-unidade", categoria: row.categoriaValor, unidade: nome })}>
+                            <Badge variant="outline" className="text-xs">
+                              {nome} · {qtd}
+                            </Badge>
+                          </AgregadoClicavel>
                         ))}
                       </div>
                     </td>
@@ -655,7 +783,7 @@ function SecretariaRelatorio() {
                 <XAxis dataKey="mes" className="text-xs" />
                 <YAxis allowDecimals={false} className="text-xs" />
                 <Tooltip content={<ChartTooltipContent unit="protocolos" />} cursor={{ fill: "hsl(var(--muted)/0.4)" }} />
-                <Bar dataKey="total" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="total" fill="#3b82f6" radius={[4, 4, 0, 0]} style={{ cursor: "pointer" }} onClick={(d: any) => abrirMes(d?.payload?.mes)} />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>
@@ -680,7 +808,7 @@ function SecretariaRelatorio() {
                   <tr><td colSpan={6} className="py-8 text-center text-muted-foreground">Sem protocolos</td></tr>
                 )}
                 {stats.enriched.map(p => (
-                  <tr key={p.id} className="border-b hover:bg-secondary/30">
+                  <tr key={p.id} className="border-b hover:bg-secondary/30 cursor-pointer" onClick={() => setDetail(p)} title="Abrir detalhes do protocolo">
                     <td className="py-2 px-3">
                       <div className="font-mono text-[10px] text-muted-foreground">{p.numero}</div>
                       {p.tipo === "esic" && p.numero_esic && <div className="font-mono text-[10px] text-teal-700 dark:text-teal-300">e-SIC {p.numero_esic}</div>}
@@ -706,6 +834,14 @@ function SecretariaRelatorio() {
           </CardContent>
         </Card>
       </div>
+
+      <RelatorioDrilldownDialog
+        data={drillData}
+        locaisMap={locaisMap}
+        onOpenChange={(v) => !v && setDrill(null)}
+        onSelect={(p) => setDetail(p)}
+      />
+      <ProtocoloDetailDialog protocolo={detail} open={!!detail} onOpenChange={(v) => !v && setDetail(null)} />
     </div>
   );
 }
