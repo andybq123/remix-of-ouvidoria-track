@@ -15,7 +15,8 @@ INSERT INTO public.protocolos(numero,tipo,assunto,data_abertura,secretaria_id,tr
  ('21000/2026','ouvidoria','Conclusão Paginação','2026-09-01','10000000-0000-0000-0000-000000000001',false,'concluido',NULL),
  ('22000/2026','ouvidoria','Oculto Paginação','2026-10-01','10000000-0000-0000-0000-000000000002',false,'aberto',NULL),
  ('23000/2026','ouvidoria','Triagem Paginação','2026-10-01','10000000-0000-0000-0000-000000000001',true,'aberto',NULL),
- ('24000/2025','ouvidoria','Antigo Paginação','2025-10-01','10000000-0000-0000-0000-000000000001',false,'concluido','antigo:teste');
+ ('24000/2025','ouvidoria','Antigo Paginação','2025-10-01','10000000-0000-0000-0000-000000000001',false,'concluido','antigo:teste'),
+ ('25000/2026','ouvidoria','Antigo Março Paginação','2026-03-24','10000000-0000-0000-0000-000000000001',false,'concluido','antigo:teste');
 INSERT INTO public.protocolos(numero,tipo,assunto,data_abertura,secretaria_id,local_id,triagem_pendente,status,origem) VALUES
  ('19900/2026','ouvidoria','Vigilância Paginação','2026-10-01','30000000-0000-0000-0000-000000000003','feaa6f58-4d3e-484f-896e-56790b4807dc',false,'aberto',NULL),
  ('19901/2026','ouvidoria','UBS Paginação','2026-10-01','30000000-0000-0000-0000-000000000003','30000000-0000-0000-0000-000000000004',false,'aberto',NULL),
@@ -47,7 +48,13 @@ BEGIN
  c := public.listar_protocolos_pagina('{"mes":"all","busca":"Conclusão"}');
  ASSERT (c->>'total')::int=0, 'concluído visível por assunto sem filtro';
  c := public.listar_protocolos_pagina('{"mes":"antigos"}');
- ASSERT (c->>'total')::int=1 AND c->'items'->0->>'numero'='24000/2025', 'antigos misturados';
+ ASSERT (c->>'total')::int=2 AND c->'items'->0->>'numero'='25000/2026' AND c->'items'->1->>'numero'='24000/2025', 'antigos misturados';
+ c := public.listar_protocolos_pagina('{"mes":"2026-03","status":"concluido"}');
+ ASSERT (c->>'total')::int=1 AND c->'items'->0->>'numero'='25000/2026', 'antigo não aparece no mês da abertura';
+ c := public.listar_protocolos_pagina('{"mes":"all","busca":"24000/2025"}');
+ ASSERT (c->>'total')::int=1 AND c->'items'->0->>'numero'='24000/2025', 'busca numérica não recupera antigo';
+ ASSERT EXISTS (SELECT 1 FROM public.meses_protocolos_listagem() WHERE mes='2025-10'), 'mês só com antigos não aparece no seletor';
+ ASSERT EXISTS (SELECT 1 FROM public.meses_protocolos_listagem() WHERE mes='2026-03'), 'mês do antigo não aparece no seletor';
  c := public.listar_protocolos_pagina('{"mes":"all","pagina":999}');
  ASSERT (c->>'pagina')::int=2, 'página removida não recuperada';
  c := public.listar_protocolos_pagina('{"mes":"all","dataIni":"2026-10-01","dataFim":"2026-10-01"}');
